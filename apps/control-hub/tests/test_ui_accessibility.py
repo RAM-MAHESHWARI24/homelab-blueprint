@@ -687,7 +687,9 @@ class TestControlHubUiAccessibility(unittest.TestCase):
                     "on_battery": False,
                     "low_battery": False,
                 },
-                "yaml_snippet": "rest:\n  - resource: \"http://127.0.0.1:7575/api/integrations/homeassistant\"",
+                # Long enough to scroll, like the real snippet, so axe checks the scrollable region.
+                "yaml_snippet": "rest:\n  - resource: \"http://127.0.0.1:7575/api/integrations/homeassistant\"\n"
+                                + "".join(f"    - name: \"Homelab sensor {i}\"\n" for i in range(40)),
             })
 
         cls.app.view_functions["integrations.api_homeassistant"] = mock_integrations_ha
@@ -1423,6 +1425,8 @@ class TestControlHubUiAccessibility(unittest.TestCase):
             context, page, _, page_errors, _ = self._new_authenticated_page(width, height, "#/system")
             try:
                 page.wait_for_selector("#integrations-ha-yaml", state="visible", timeout=5000)
+                self.assertEqual(page.get_attribute("#integrations-ha-yaml", "tabindex"), "0",
+                                 "the scrolling YAML snippet must be reachable by keyboard")
                 self.assertIn("Back-UPS 1500", page.inner_text("#integrations-ups-body"))
 
                 # Switch theme to High-Contrast and sweep all 5 views for WCAG AA compliance

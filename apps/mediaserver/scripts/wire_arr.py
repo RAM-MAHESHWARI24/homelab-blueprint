@@ -619,13 +619,13 @@ def write_key_file(path: Path, key: str, group: str = "") -> bool:
                 actual_group = group
             except (KeyError, PermissionError) as e:
                 tmp.replace(path)
-                return step(f"Prowlarr: API key file {path}", False,
+                return step(f"API key file {path}", False,
                             f"written 0640 root:root but group '{group}' could not be applied ({e}); the indexer picker cannot read it",
                             required=False)
         tmp.replace(path)
-        return step(f"Prowlarr: API key file {path}", True, f"0640 root:{actual_group}")
+        return step(f"API key file {path}", True, f"0640 root:{actual_group}")
     except OSError as e:
-        return step(f"Prowlarr: API key file {path}", False, str(e), required=False)
+        return step(f"API key file {path}", False, str(e), required=False)
 
 
 def cmd_indexers(args) -> int:
