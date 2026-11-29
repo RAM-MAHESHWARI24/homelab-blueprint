@@ -84,7 +84,7 @@ Films need no special job: with the [release profiles](MEDIA_RELEASE_PROFILES.md
    * rejected by Sonarr for nothing except "not an upgrade";
    * a **season pack with at least 10 seeders**. Otherwise single episodes with at least 4 seeders each; a 4–9 seeder pack only when the episodes can't all be found one by one.
 4. **Grab** it, but only with the release size plus 20 GB free, and not while a video is open on the Samba share (someone is watching).
-5. **Import.** Sonarr holds the finished download as "not an upgrade". The job checks the files the way the auto-importer does (videos only, no samples, the series title in the name, exactly the expected episodes) and runs Sonarr's manual import. Sonarr replaces each old file during the import, so the old one goes to the recycle bin only after its replacement is in place.
+5. **Import.** Sonarr's import check is looser than its grab check: a new file that scores higher than the old one by any amount (an HEVC file over an x264 one, for example) is imported by Sonarr itself as soon as it finishes. Otherwise Sonarr holds the download as "not an upgrade", and the job checks the files the way the auto-importer does (videos only, no samples, the series title in the name, exactly the expected episodes) and runs Sonarr's manual import. Either way Sonarr replaces each old file during the import, so the old one goes to the recycle bin only after its replacement is in place.
 6. **Verify.** Every episode has a new file, the total is smaller, and the second-language audio is still there. The GB saved go into `status.json`. On a mismatch you get an alert; the old files stay in the recycle bin for 7 days.
 7. **Retry.** If a download fails or is replaced as stuck, the next run picks again. After three failed candidates the title rests for 14 days.
 
@@ -95,7 +95,7 @@ It is watch-only in the Doctor's first week, like everything else: it logs `woul
 Report only, in `status.json` under `space`:
 * files in the torrents folder that no torrent uses and that aren't hardlinked into the library;
 * the size of the recycle bin;
-* Nova resume files (`.<video>.0.archos.resume.xml`) whose video is gone.
+* Nova resume files (`.<video>.<n>.archos.resume.xml`) whose video is gone.
 
 ## Files it writes
 

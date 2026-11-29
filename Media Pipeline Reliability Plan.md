@@ -1,6 +1,6 @@
 # Media Pipeline Reliability Plan
 
-> **Status:** Phase 0 was applied on the live server on 2026-11-28 ([record](#phase-0-record-applied-2026-11-28)). Phase 1 was merged ([#89](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/89)) and deployed on the live server on 2026-11-28 ([record](#phase-1-implementation-notes)). Later phases are not implemented yet.
+> **Status:** Phase 0 was applied on the live server on 2026-11-28 ([record](#phase-0-record-applied-2026-11-28)). Phase 1 was merged ([#89](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/89)) and deployed on the live server on 2026-11-28 ([record](#phase-1-implementation-notes)). Phase 2a, the Download Doctor, was merged ([#93](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/93)) and runs watch-only on the live server until 2026-12-05; Phase 2b (compact replacement) and the first Phase 3 PR are in review ([notes](#phase-2-implementation-notes)). Later phases are not implemented yet.
 > **Revision 2 (2026-11-28):** updated with the owner's decisions (summarised just below), including NFO metadata for Nova and automatic compact replacement of oversized titles.
 > **Revision 3 (2026-11-28):** made self-contained for implementation in a new session: [section 0](#0-implementation-handoff-start-here) (handoff) and appendices F–K (live baseline, API cheat-sheet, test corpus, fixtures, safe observation, verification list).
 > **Revision 4 (2026-11-28):** the owner's decisions on the profiles and on scoring ([record](#revision-4-owner-decisions-on-profiles-and-scoring-2026-11-28)): `1080p Compact` is 1080p only, `1080p Family` replaces `Dual Audio First` and requires Hindi, and small tie-breakers never trigger an upgrade. Applied throughout this plan and in Phase 1 ([notes](#phase-1-implementation-notes)).
@@ -62,8 +62,8 @@ Update this table when a phase lands.
 | :--- | :--- | :--- | :--- |
 | 0 | Manual fixes on the live server ([section 11](#11-rollout-plan)) | Done 2026-11-28 (steps 1–9, 11–12 applied by an agent with approval; see the [Phase 0 record](#phase-0-record-applied-2026-11-28)). The owner still does steps 10 and 11 on the TVs (Nova). 2-hour check pending | `docs/phase0-live-fixes` |
 | 1 | Profile pack replacing Recyclarr, plus the Setup Wizard step | Done 2026-11-28: merged with revision 4 and the untagged-language fix, deployed and migrated on the live server by an agent with the owner's approval (live record in the [notes](#phase-1-implementation-notes)) | `feat/mediaserver-profile-pack`, [PR #89](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/89) |
-| 2 | Download Doctor: stuck downloads, compact replacement, sweeps | Split in two. **2a** (stuck downloads, daily sweep, monthly prune): implemented, in review. **2b** (compact replacement and space report): waits for Appendix K items 3–5 on the live server | `feat/download-doctor`, [PR #93](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/93) |
-| 3 | Control Hub (six PRs) | Not started | — |
+| 2 | Download Doctor: stuck downloads, compact replacement, sweeps | Split in two. **2a** (stuck downloads, daily sweep, monthly prune): merged 2026-11-29 and deployed; watch-only on the live server until 2026-12-05. **2b** (compact replacement and space report): implemented, Appendix K items 4 and 5 confirmed live, in review | `feat/download-doctor`, [PR #93](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/93); `feat/compact-replacement`, [PR #94](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/94) |
+| 3 | Control Hub (six PRs) | Started. PR 1 (media keys, deletes through the apps, download names and health; section 9.1, D3, D4, D6): in review. PR 2 (unified queue and Doctor card, section 9.2): in progress | `feat/hub-media-keys`, [PR #95](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/95); `feat/hub-doctor-queue` |
 | 4 | Housekeeping | Not started | — |
 
 ### What to read for each phase
@@ -231,7 +231,7 @@ What changed from the plan while implementing Phase 1, and what was found. Secti
 
 **Split into two PRs.**
 - **2a, this one:** the `stuck`, `sweep` and `prune` jobs, the schedule, state files, installer step, ADR-0005 and `docs/DOWNLOAD_DOCTOR.md`.
-- **2b:** the compact replacement job (section 8.6) and the weekly space report, in `scripts/compact_replace.py`, run by the Doctor as `--job compact` (hourly; a new pick every 6 hours) and `--job space` (Sundays 08:00). It depends on Appendix K items 4 and 5, tested on the live server on *Succession* with the owner's approval (item 4 confirmed; item 5 in the test record below).
+- **2b:** the compact replacement job (section 8.6) and the weekly space report, in `scripts/compact_replace.py`, run by the Doctor as `--job compact` (hourly; a new pick every 6 hours) and `--job space` (Sundays 08:00). It depends on Appendix K items 4 and 5, tested on the live server on *Succession* with the owner's approval (both confirmed; [test record](#phase-2b-live-test) below).
 
 **Phase 2b implementation notes.**
 - Coverage comes from Sonarr's `mappedEpisodeNumbers`: some whole-season releases are not flagged `fullSeason` (seen live: `episodeNumbers` 1–10, `fullSeason` false). A release covering every episode on disk counts as a pack.
@@ -241,6 +241,13 @@ What changed from the plan while implementing Phase 1, and what was found. Secti
 - "A TV is streaming" (section 9.5) is read from `smbstatus -L` (the Doctor runs as root): any open video file pauses the job.
 - The space report found Nova's resume files named `.<video>.0.archos.resume.xml` beside the video (Appendix K item 8, partly).
 - Live dry run (2026-11-29, read-only, scratch state): it picked *Succession* S01 (most GB) and correctly refused every candidate while the S01E01 test sat in the queue; 138 candidates were refused as lower resolution.
+
+<a id="phase-2b-live-test"></a>**Live test of Appendix K items 4 and 5** (2026-11-29, *Succession* S01E01, with the owner's approval):
+- **Grab (item 4).** `POST /api/v3/release` with `{guid, indexerId}` for `Succession.S01E01.1080p.HEVC.x265-MeGusta` (1.13 GB). The interactive search had rejected it as "not an upgrade": 3150 against the file's 3000, under the 400 step. HTTP 200, queued at once (18:58 UTC).
+- **Import (item 5).** It finished 1 h 16 min later, and **Sonarr imported it on its own**. Sonarr's import check accepts any higher score (log: "New item's custom formats [Eff · HEVC, Res · 1080p] (3150) improve on [Res · 1080p] (3000), accepting"); the 400 step applies to grabs only. So the job's `ManualImport` wasn't needed here. That path runs when the new file doesn't score higher, and it goes through the same Sonarr import code (`ImportApprovedEpisodes`, then `UpgradeMediaFileService`).
+- **Recycle bin.** The old 4.69 GB x264 file, its `.nfo` and its thumbnail were moved to `/data/media/.recycle/Succession (2018)/Season 1/` first. Within a second the new file was hardlinked from the torrent folder, and a new NFO and thumbnail were written. 3.57 GB saved on one episode (77 to 18 MB per minute).
+- **Code.** `follow()` already counts "every episode has a new file id" as imported, so it covers both paths. A test now covers the case where Sonarr imports by itself.
+- **Open point.** The audio went from DTS 5.1 to AAC 2.0. The job doesn't compare audio channels; compact encodes often carry stereo. Default: no check, unless the owner wants surround kept.
 
 **Code layout.**
 - `apps/mediaserver/scripts/download_doctor.py`: class `Doctor` with `run_stuck()`, `run_sweep()` and `run_prune()`.
@@ -949,7 +956,7 @@ Goal (owner's request): for oversized titles on `1080p Compact`, keep looking fo
    - for TV, a full-season pack covering every episode on disk for that season, with at least 10 seeders. Otherwise single episodes with at least 4 seeders each, and a 4–9 seeder pack only when the episodes can't all be found individually (decision 16);
    - the app's only objection is "not an upgrade".
 4. **Grab** it (`POST /api/v3/release` with the candidate's ID). Tag the torrent `compact-replace` and record the expected file list.
-5. **Import safely.** The app blocks the finished download as "not an upgrade". The job then runs the same verified manual import as [auto_import.py](apps/mediaserver/scripts/auto_import.py): file count matches the episodes, title match, no samples, sizes as expected. Sonarr/Radarr replace each old file **during** import, so an old file goes to the recycle bin only after its replacement is in place.
+5. **Import safely.** When the new file scores higher than the old one by any amount, the app imports it itself: its import check has no minimum step (seen live, [Phase 2b test](#phase-2b-live-test)). Otherwise the app blocks the finished download as "not an upgrade", and the job runs the same verified manual import as [auto_import.py](apps/mediaserver/scripts/auto_import.py): file count matches the episodes, title match, no samples, sizes as expected. Sonarr/Radarr replace each old file **during** import, so an old file goes to the recycle bin only after its replacement is in place.
 6. **Verify.** New files exist, audio languages are as expected (media info), total size is smaller. Record the GB saved. On a mismatch, alert and offer "restore" from the recycle bin (kept 7 days).
 7. **Retry.** If the download stalls, the normal stuck-download rules replace it with the next candidate. After three failed candidates, stop and retry the title in 14 days.
 
@@ -2006,10 +2013,10 @@ Check each of these before building on it. Items 1, 2, 11, 12 and 13 were cleare
 | 2 | ~~How "Whitelisted Hardcoded Subs" matches (exact or substring, case)~~ **Cleared** from the source (K.2) and live in Phase 0 | Set the list, re-run the *Goldfinger* interactive search: corpus #6 must lose "Hardcode subs found" |
 | 3 | ~~Whether Sonarr passes a season pack's total or per-episode size to the Size condition~~ **Not needed:** the compact job measures sizes itself. Sonarr's quality size limit does judge packs per episode ("87.0 GB is larger than maximum allowed 20.2 GB" for a 10-episode season) | Sonarr source: callers of `ParseCustomFormat(RemoteEpisode, size)` |
 | 4 | ~~`POST /release` grabbing a release rejected as "not an upgrade"~~ **Cleared** 2026-11-29: `{guid, indexerId}` grabbed *Succession* S01E01 (rejected as "not an upgrade" and under the seeder minimum), HTTP 200, queued at once | One test episode, Doctor in dry-run mode first |
-| 5 | `ManualImport` over an existing file sends the old file to the recycle bin and imports the new one | One test episode, recycle bin enabled |
+| 5 | ~~`ManualImport` over an existing file sends the old file to the recycle bin and imports the new one~~ **Cleared** 2026-11-29: Sonarr imported the *Succession* S01E01 test itself (a higher score is enough at import) and moved the old file, NFO and thumbnail to the recycle bin before hardlinking the new one. `ManualImport` uses the same import code ([test record](#phase-2b-live-test)) | One test episode, recycle bin enabled |
 | 6 | qBittorrent 5.2+ API key: where it's created and the request header | qBittorrent WebUI options and release notes |
 | 7 | ~~Field name for private torrents in `torrents/info`~~ **Cleared** in Phase 2: `private` (qBittorrent 5.3.0, live) | Inspect a known private torrent, or the qBittorrent source |
-| 8 | Nova setting names (preferred audio and subtitle language, NFO export) and which NFO name it reads (`movie.nfo` or `<file>.nfo`). Resume files are `.<video>.0.archos.resume.xml` beside the video (seen live) | On a TV. Match Radarr's `useMovieNfo` |
+| 8 | Nova setting names (preferred audio and subtitle language, NFO export) and which NFO name it reads (`movie.nfo` or `<file>.nfo`). Resume files are `.<video>.<n>.archos.resume.xml` beside the video (seen live: 27 files, `<n>` from 0 to 81) | On a TV. Match Radarr's `useMovieNfo` |
 | 9 | Which Seerr permission lets users pick a quality profile per request | Seerr user permissions ("Advanced Requests") |
 | 10 | Jellyfin's real-time monitoring default when the library options don't set it | Jellyfin dashboard → Libraries |
 | 11 | ~~Radarr's audio-languages naming token~~ **Cleared** (K.11) | Naming UI preview |
