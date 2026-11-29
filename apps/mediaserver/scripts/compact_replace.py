@@ -16,9 +16,11 @@ ordinary upgrade, which the daily sweep triggers. For TV, codec alone never upgr
      otherwise episodes with 4 each, and a 4-9 seeder pack only when the episodes
      cannot all be found;
   3. starts only with the candidate's size plus 20 GB free; grabs with POST /release;
-  4. once downloaded (Sonarr holds it as "not an upgrade"), verifies the files like
+  4. once downloaded: when the new file scores higher than the old one by any amount,
+     Sonarr imports it on its own (the 400 step applies to grabs, not imports; seen live).
+     Otherwise Sonarr holds it as "not an upgrade" and the job verifies the files like
      auto_import.py (video, no samples, the right series and episodes) and runs Sonarr's
-     ManualImport, which replaces each old file during import (old ones go to the
+     ManualImport. Both paths replace each old file during import (old ones go to the
      recycle bin);
   5. verifies that every episode has a new, smaller file and records the GB saved.
      Three failed candidates pause the title for 14 days.

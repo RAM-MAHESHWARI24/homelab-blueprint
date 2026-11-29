@@ -234,6 +234,17 @@ class TestImportAndVerify(Base):
         self.assertAlmostEqual(status["saved_gb"], 46.9 - 17.5, delta=0.2)
         self.assertIsNone(doc.state["compact"]["inflight"])
 
+    def test_sonarr_imports_on_its_own_when_the_new_file_scores_higher(self):
+        """Seen live (Succession S01E01): Sonarr's import check accepts any higher score
+        (the 400 step only applies to grabs), so it replaces the files itself and no
+        ManualImport is needed. The job still verifies the result."""
+        sonarr = self.start()
+        sonarr.imported(range(1, 11), 1.75 * GB)
+        status, doc = self.run_job(sonarr, now=T0 + 3600)
+        self.assertEqual(sonarr.posts("/api/v3/command"), [])
+        self.assertIn("replaced", status["state"])
+        self.assertIsNone(doc.state["compact"]["inflight"])
+
     def test_import_held_when_files_do_not_match(self):
         sonarr = self.start()
         sonarr.complete(PACK["title"], range(1, 10), 1.75 * GB)       # E10 missing from the download
