@@ -19,6 +19,9 @@ All notable changes to this project are listed here. The format follows [Keep a 
 - Seerr is registered after the profiles are applied, with the chosen default profile.
 - The schema migrator adds `MEDIA_PROFILES=off` to an existing install's `mediaserver.env`: an upgraded server keeps its current profiles until its owner runs `profiles migrate`.
 
+### Fixed
+- Control Hub: the Home Assistant YAML snippet on the System view can be focused and scrolled with the keyboard (WCAG 2.2 "scrollable region focusable", found by a live axe-core check).
+
 ### Removed
 - The Recyclarr example (`apps/mediaserver/recyclarr/`) and its README section. It ranked `HDTV-1080p` highest and its daily sync reverted fixes; the guide keeps a short "using Recyclarr instead" note.
 - The `Ozlem` restriction in `wire_arr.py`: `/api/v3/restriction` no longer exists in Radarr 7 or Sonarr 4, so it did nothing. The pack's `Junk · Banned uploaders` format replaces it.

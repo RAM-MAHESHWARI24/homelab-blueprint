@@ -1,6 +1,6 @@
 # Media Pipeline Reliability Plan
 
-> **Status:** Phase 0 was applied on the live server on 2026-11-28 ([record](#phase-0-record-applied-2026-11-28)). Phase 1 was merged ([#89](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/89)) and deployed on the live server on 2026-11-28 ([record](#phase-1-implementation-notes)). Phase 2a, the Download Doctor, was merged ([#93](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/93)) and runs watch-only on the live server until 2026-12-05; Phase 2b (compact replacement) and the first Phase 3 PR are in review ([notes](#phase-2-implementation-notes)). Later phases are not implemented yet.
+> **Status:** Phase 0 was applied on the live server on 2026-11-28 ([record](#phase-0-record-applied-2026-11-28)). Phase 1 was merged ([#89](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/89)) and deployed on the live server on 2026-11-28 ([record](#phase-1-implementation-notes)). Phase 2, the Download Doctor with compact replacement, was merged ([#93](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/93), [#94](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/94)) and runs watch-only on the live server until 2026-12-05 ([notes](#phase-2-implementation-notes)). Phase 3's first two PRs were merged and deployed on 2026-11-29 ([notes](#phase-3-implementation-notes)). Later work is not implemented yet.
 > **Revision 2 (2026-11-28):** updated with the owner's decisions (summarised just below), including NFO metadata for Nova and automatic compact replacement of oversized titles.
 > **Revision 3 (2026-11-28):** made self-contained for implementation in a new session: [section 0](#0-implementation-handoff-start-here) (handoff) and appendices F–K (live baseline, API cheat-sheet, test corpus, fixtures, safe observation, verification list).
 > **Revision 4 (2026-11-28):** the owner's decisions on the profiles and on scoring ([record](#revision-4-owner-decisions-on-profiles-and-scoring-2026-11-28)): `1080p Compact` is 1080p only, `1080p Family` replaces `Dual Audio First` and requires Hindi, and small tie-breakers never trigger an upgrade. Applied throughout this plan and in Phase 1 ([notes](#phase-1-implementation-notes)).
@@ -62,8 +62,8 @@ Update this table when a phase lands.
 | :--- | :--- | :--- | :--- |
 | 0 | Manual fixes on the live server ([section 11](#11-rollout-plan)) | Done 2026-11-28 (steps 1–9, 11–12 applied by an agent with approval; see the [Phase 0 record](#phase-0-record-applied-2026-11-28)). The owner still does steps 10 and 11 on the TVs (Nova). 2-hour check pending | `docs/phase0-live-fixes` |
 | 1 | Profile pack replacing Recyclarr, plus the Setup Wizard step | Done 2026-11-28: merged with revision 4 and the untagged-language fix, deployed and migrated on the live server by an agent with the owner's approval (live record in the [notes](#phase-1-implementation-notes)) | `feat/mediaserver-profile-pack`, [PR #89](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/89) |
-| 2 | Download Doctor: stuck downloads, compact replacement, sweeps | Split in two. **2a** (stuck downloads, daily sweep, monthly prune): merged 2026-11-29 and deployed; watch-only on the live server until 2026-12-05. **2b** (compact replacement and space report): implemented, Appendix K items 4 and 5 confirmed live, in review | `feat/download-doctor`, [PR #93](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/93); `feat/compact-replacement`, [PR #94](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/94) |
-| 3 | Control Hub (six PRs) | Started. PR 1 (media keys, deletes through the apps, download names and health; section 9.1, D3, D4, D6): in review. PR 2 (unified queue and Doctor card, section 9.2): in progress | `feat/hub-media-keys`, [PR #95](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/95); `feat/hub-doctor-queue` |
+| 2 | Download Doctor: stuck downloads, compact replacement, sweeps | Split in two. Done 2026-11-29. **2a** (stuck downloads, daily sweep, monthly prune) and **2b** (compact replacement and space report; Appendix K items 4 and 5 confirmed live) are merged and deployed. Watch-only on the live server until 2026-12-05; the gate's first real compact replacement (*Succession* S01) follows | `feat/download-doctor`, [PR #93](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/93); `feat/compact-replacement`, [PR #94](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/94) |
+| 3 | Control Hub (six PRs) | In progress. PR 1 (media keys, deletes through the apps, download names and health; section 9.1, D3, D4, D6) and PR 2 (unified queue and Doctor card, section 9.2): merged and deployed 2026-11-29 ([notes](#phase-3-implementation-notes)). Next: PR 3, the release profiles card, drift checks, the per-title Family switch and the alert rules (sections 9.3 and 9.8) | [PR #95](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/95), [PR #96](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/96) |
 | 4 | Housekeeping | Not started | — |
 
 ### What to read for each phase
@@ -247,7 +247,7 @@ What changed from the plan while implementing Phase 1, and what was found. Secti
 - **Import (item 5).** It finished 1 h 16 min later, and **Sonarr imported it on its own**. Sonarr's import check accepts any higher score (log: "New item's custom formats [Eff · HEVC, Res · 1080p] (3150) improve on [Res · 1080p] (3000), accepting"); the 400 step applies to grabs only. So the job's `ManualImport` wasn't needed here. That path runs when the new file doesn't score higher, and it goes through the same Sonarr import code (`ImportApprovedEpisodes`, then `UpgradeMediaFileService`).
 - **Recycle bin.** The old 4.69 GB x264 file, its `.nfo` and its thumbnail were moved to `/data/media/.recycle/Succession (2018)/Season 1/` first. Within a second the new file was hardlinked from the torrent folder, and a new NFO and thumbnail were written. 3.57 GB saved on one episode (77 to 18 MB per minute).
 - **Code.** `follow()` already counts "every episode has a new file id" as imported, so it covers both paths. A test now covers the case where Sonarr imports by itself.
-- **Open point.** The audio went from DTS 5.1 to AAC 2.0. The job doesn't compare audio channels; compact encodes often carry stereo. Default: no check, unless the owner wants surround kept.
+- **Audio channels.** The audio went from DTS 5.1 to AAC 2.0; compact encodes often carry stereo. The owner decided stereo is fine (decision 17), so the job doesn't compare channels.
 
 **Code layout.**
 - `apps/mediaserver/scripts/download_doctor.py`: class `Doctor` with `run_stuck()`, `run_sweep()` and `run_prune()`.
@@ -295,6 +295,34 @@ What changed from the plan while implementing Phase 1, and what was found. Secti
   - a pack must have at least 10 seeders;
   - otherwise the job replaces episode by episode (4 seeders each);
   - a 4–9 seeder pack is used only when the episodes can't all be found individually.
+
+**Phase 2b live deploy (2026-11-29, with the owner's approval; same deploy as [Phase 3](#phase-3-implementation-notes)).**
+- The cron file gained the `compact` (hourly at :05) and `space` (Sundays 08:00) lines, rendered from the template with the installer's values. The three existing job lines came out byte-identical, which confirms the values.
+- **First compact run** (watch-only, run once by hand under the job's lock): it picked *Succession* S01, the season with the most GB, and logged `would_compact` for `Succession.S01.COMPLETE.1080p.AMZN.10bit.DDP.5.1.x265` (17.5 GB, 40 seeders) in place of about 43 GB on disk. Nothing is grabbed before 2026-12-05.
+- **First space report** (0.5 s): 1 unused torrent-folder file (0 GB), 9.41 GB in the recycle bin (the Phase 0 replacements and the S01E01 test, kept 7 days), and 27 Nova resume files, 2 of them for videos that are gone.
+
+---
+
+### Phase 3 implementation notes
+
+What was built is recorded under [section 9.1](#91-switch-on-whats-already-built-quick-win) (PR 1, [#95](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/95)) and [section 9.2](#92-unified-queue-with-the-download-doctor) (PR 2, [#96](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/96)).
+
+**Live deploy (2026-11-29, by an agent with the owner's approval).** Merged in order #94, #95, #96, each with green CI. Then on the server:
+1. Backup of the Doctor's cron file, a listing of `/etc/homelab` and the Doctor's state folder, and the previous checkout commit, in a `0700` folder in the server user's home.
+2. `/opt/homelab-blueprint` pulled to `develop` at #96's merge (clean tree).
+3. The Doctor's cron file re-rendered ([Phase 2 notes](#phase-2-implementation-notes)).
+4. `/var/lib/homelab/download-doctor/overrides.d` created as `2775 root:homelab`.
+5. `wire_arr.py hub-keys`, with the admin login read from `mediaserver.env` inside the root process, so it never appeared in a command line or in output: `radarr.key`, `sonarr.key` and `seerr.key` written as `0640 root:homelab`. **Jellyfin refused the stored admin login (HTTP 401), so there is no `jellyfin.key`.** Only the "recently added" view and the Jellyfin sleep check need it, and this household plays over SMB. To fix it, put Jellyfin's current admin password in `MEDIA_ADMIN_PASS` and run `hub-keys` again.
+6. `control-hub.service` restarted.
+
+**Checks:**
+- `/api/health`, `/api/livez` and `/api/readyz`, plus the 17 other endpoints in [AGENTS.md](AGENTS.md) §4.1 and the new `/api/media/queue` and `/api/media/doctor`: all HTTP 200, and no errors in the journal.
+- **D3 fixed live:** the calendar, wanted list and Seerr requests report `configured: true`; Jellyfin's view stays off (step 5).
+- **Playwright + axe-core against the live dashboard**, all five views, dark and light themes, 1366 and 360 px:
+  - the Download Doctor card shows ("Watch-only until 6 Dec, 00:27 · nothing stuck");
+  - no console errors and no horizontal overflow;
+  - one serious violation, older than this work: the Home Assistant YAML snippet on the System view scrolls but could not be focused with the keyboard. Fixed in the PR that records this deploy, and the UI test now uses a snippet long enough to scroll.
+- Not seen live yet: problem rows with a hash, and "recently replaced" with an outcome. The queue was empty during the deploy; both are covered by tests.
 
 ---
 
@@ -1317,6 +1345,7 @@ Every change ships with its documentation, following [AGENTS.md](AGENTS.md) §3:
 | 14 | Who is the second profile for? ([revision 4](#revision-4-owner-decisions-on-profiles-and-scoring-2026-11-28)) | **`1080p Family`: Hindi required, English a bonus.** The owner understands both, the parents only Hindi. 1080p dual > 720p dual > 1080p Hindi only > 720p Hindi only; English-only rejected (minimum score 1400) |
 | 15 | May HEVC or other small extras trigger an upgrade? ([revision 4](#revision-4-owner-decisions-on-profiles-and-scoring-2026-11-28)) | **No.** Only language, resolution, leaving the oversized range or moving into the compact band; the extras together stay under the 400 step. TV size savings go through the compact replacement job |
 | 16 | TV: season pack or single episodes? (2026-11-29) | **Season packs preferred.** Go episode by episode when a pack is far too big per episode or has very few seeders. The compact replacement job takes a pack only with at least 10 seeders ([Phase 2 notes](#phase-2-implementation-notes)) |
+| 17 | Compact replacement: keep surround sound? (2026-11-29) | **Stereo is fine.** The job doesn't compare audio channels; it still keeps the second language ([Phase 2b test](#phase-2b-live-test)) |
 
 Still open, with the default the plan uses:
 
