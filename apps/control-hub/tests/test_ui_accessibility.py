@@ -118,6 +118,7 @@ SAMPLE_SERVICES = [
 ]
 
 ALL_VIEWS = ("overview", "apps", "backups", "tvs", "system")
+DOCTOR_HASH = "AB" * 20
 
 
 @unittest.skipUnless(
@@ -327,6 +328,35 @@ class TestControlHubUiAccessibility(unittest.TestCase):
 
         cls.app.view_functions["indexers.indexers_health"] = mock_indexers_health
         cls.app.view_functions["media_hub.media_overview"] = mock_media_overview
+
+        def mock_doctor():
+            from flask import jsonify
+            return jsonify({"configured": True, "overrides": {"protect": [], "extend": {}}, "status": {
+                "mode": "watch-only", "watch_only_until": "2026-12-05T18:57:49+00:00", "managed": 2, "actions_24h": 0,
+                "would_24h": 1, "updated": "2026-11-29T07:00:02+00:00", "grace": None, "needs_attention": [],
+                "alerts": [], "errors": [],
+                "problems": [{"hash": DOCTOR_HASH, "title": "Goldfinger", "app": "radarr", "reason": "dead",
+                              "hours_bad": 8.7, "patience_hours": 12.0, "progress": 0.04}],
+                "recent": [{"title": "Spectre (2015)", "app": "radarr", "reason": "dead", "action": "replace",
+                            "outcome": "imported", "imported_after_hours": 1.2, "ts": "2026-11-29T01:00:00+00:00",
+                            "would": False}],
+                "sweep": {"mode": "watch-only", "candidates": 92, "searched": ["Supergirl (2026)", "Jaws (1975)"]},
+                "compact": {"state": "Succession S01: would replace (pack, 17.5 GB)", "saved_gb": 3.6},
+                "space": {"torrent_orphans": {"gb": 1.2}, "recycle_bin_gb": 4.7, "nova_resume_files": {"orphans": 2}},
+            }})
+
+        def mock_media_queue():
+            from flask import jsonify
+            return jsonify({"configured": True, "errors": [], "doctor_configured": True, "doctor_mode": "watch-only",
+                            "recent": [], "items": [{
+                                "download_id": DOCTOR_HASH, "app": "radarr", "title": "Goldfinger (1964)",
+                                "profile": "1080p Compact", "quality": "Bluray-1080p", "score": 5010,
+                                "languages": ["HI", "EN"], "indexer": "1337x", "seeds": 0, "peers": 3,
+                                "availability": 0.41, "doctor_note": "would replace in 3 h 18 m", "protected": False,
+                                "app_port": 7878, "app_path": "/movie/goldfinger-1964", "app_message": None}]})
+
+        cls.app.view_functions["download_doctor.get_doctor"] = mock_doctor
+        cls.app.view_functions["download_doctor.get_media_queue"] = mock_media_queue
 
         def mock_photos_overview():
             from flask import jsonify
@@ -1208,6 +1238,47 @@ class TestControlHubUiAccessibility(unittest.TestCase):
                 self.assertEqual(page_errors, [])
             finally:
                 context.close()
+
+    def test_download_doctor_card_and_enriched_queue_accessible(self) -> None:
+        from core import telemetry_sampler
+
+        item = {"name": "Goldfinger.1964.DS4K.1080p.BDRip.HEVC.[Hindi.English]", "hash": DOCTOR_HASH.lower(),
+                "state": "stalledDL", "health": "stalled", "category": "radarr", "priority": 1, "progress": 4.0,
+                "dl_mbs": 0.0, "up_mbs": 0.0, "size_gb": 5.2, "completed_gb": 0.21, "eta": "Unknown",
+                "seeds": 0, "peers": 3, "availability": 0.41, "last_activity": 0}
+        with telemetry_sampler.telemetry_lock:
+            saved = telemetry_sampler.telemetry_state["torrents_queue"]
+            telemetry_sampler.telemetry_state["torrents_queue"] = dict(saved, status="connected", items=[item], total_count=1)
+        try:
+            for width, height in ((1366, 900), (360, 800)):
+                context, page, console_errors, page_errors, _ = self._new_authenticated_page(width, height, "#/apps")
+                try:
+                    page.wait_for_selector("#download-doctor-panel:not([hidden]) .doctor-stats", timeout=8000)
+                    body = page.inner_text("#doctor-body")
+                    self.assertIn("Spectre (2015)", body)
+                    self.assertIn("imported after 1.2 h", body)
+                    self.assertIn("Supergirl (2026)", body)
+                    self.assertIn("Watch-only", page.inner_text("#doctor-mode-pill"))
+                    page.wait_for_selector(".torrent-media-line:not([hidden])", timeout=8000)
+                    line = page.inner_text(".torrent-media-line")
+                    for text in ("Goldfinger (1964)", "HI+EN", "score 5010", "would replace in 3 h 18 m"):
+                        self.assertIn(text, line)
+                    self.assertTrue(page.locator(".btn-doc-replace").is_visible())
+                    self.assertTrue(page.locator(".btn-doc-protect").is_visible())
+                    self.assertFalse(page.locator(".btn-tor-delete-files").is_visible(),
+                                     "app-owned downloads use the app's actions, not qBittorrent's deletes")
+                    self.assertTrue(page.get_attribute(".btn-doc-link", "href").endswith(":7878/movie/goldfinger-1964"))
+                    self._assert_layout_and_touch_targets(page, width, f"apps-doctor@{width}")
+                    self._assert_axe_wcag_aa(page, f"dark:apps-doctor@{width}x{height}")
+                    page.click("#btn-theme-toggle")
+                    self._assert_axe_wcag_aa(page, f"light:apps-doctor@{width}x{height}")
+                    self.assertEqual(page_errors, [])
+                    self.assertEqual(console_errors, [])
+                finally:
+                    context.close()
+        finally:
+            with telemetry_sampler.telemetry_lock:
+                telemetry_sampler.telemetry_state["torrents_queue"] = saved
 
     def test_schedules_panel_clash_and_editor_accessible(self) -> None:
         for width, height in ((1366, 900), (360, 800)):

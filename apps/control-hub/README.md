@@ -48,6 +48,9 @@ Control Hub is organized into modular Python backend widgets (`widgets/`) and ma
 * 1-Click download queue pause and resume.
 * Each download carries a health value (`moving`, `stalled`, `queued`, `checking`, `seeding`, `paused`); stalled and metadata-stuck torrents are counted as stalled, not active. Names are shown decoded (`&amp;` becomes `&`).
 * **Delete goes through the app that owns the download.** For a torrent Radarr or Sonarr is waiting for, the hub removes it through that app's queue (remove from client, blocklist, search again), so the app picks another release instead of waiting forever or grabbing the same one. Only torrents no app owns are deleted in qBittorrent directly. If an app can't be reached, the delete is refused rather than guessed.
+* **Unified media queue** (`widgets/download_doctor.py`). Each torrent Radarr or Sonarr owns also shows the app's view: the clean title (a season pack is one row, "S01 (10 episodes)"), profile, quality, score, languages (`HI+EN`), indexer, the swarm (seeds, peers, availability) and the Download Doctor's countdown. Its buttons are **Replace now** (remove through the app, blocklist, search again), **Remove only**, **Protect**, **Give 24 h more** and **Open in Radarr/Sonarr**.
+
+**Download Doctor card.** When the media module's Download Doctor is installed, the Apps view shows its mode (watch-only until a date, active or off), the downloads it is watching, recent replacements with their outcome ("imported after 1.2 h"), and the daily sweep, compact replacement and space report. The hub only reads the Doctor's `status.json` (`DOCTOR_STATUS_FILE`) and writes protect / extend overrides to `overrides.d/control-hub.json` in the Doctor's state folder (`DOCTOR_OVERRIDES_FILE`), which the installer makes group-writable for the hub's user. The guide is [Download Doctor](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/blob/main/docs/DOWNLOAD_DOCTOR.md).
 
 **Media keys.** The media views (calendar, wanted list, Seerr requests, recently added) and the Sleep Guard's Jellyfin check need the apps' API keys. The installer writes them as `radarr.key`, `sonarr.key`, `seerr.key` and `jellyfin.key` in `/etc/homelab` (0640 root:homelab) with `apps/mediaserver/scripts/wire_arr.py hub-keys`, and the hub reads them at start; a `RADARR_API_KEY` (or `SONARR_`, `SEERR_`, `JELLYFIN_`) in the environment wins over the file. After running `hub-keys` by hand, restart `control-hub.service`.
 
@@ -151,6 +154,9 @@ Accessible via the header button **🤖 AI Copilot** (`btn-open-ai-copilot`), th
 | `GET` | `/api/downloads/active` | Active qBittorrent downloads, speeds, status, priority, and ETAs |
 | `POST` | `/api/torrents/toggle-all` | Pause/Stop or Resume/Start all torrents (qBittorrent 4.x & 5.x compatible) |
 | `POST` | `/api/torrents/<hash>/action` | Per-torrent `pause`, `resume`, `delete`, or priority change. `delete` of an app-owned download goes through Radarr/Sonarr (`blocklist`, `search`, default true); otherwise qBittorrent with optional `delete_files` |
+| `GET` | `/api/media/queue` | Unified media queue: Radarr/Sonarr queue rows joined with qBittorrent and the Download Doctor (app queues cached 10 s) |
+| `GET` | `/api/media/doctor` | The Download Doctor's status and the protect / extend overrides in force |
+| `POST` | `/api/media/doctor/<download_id>/<action>` | `replace` or `remove` through the owning app, or `protect`, `unprotect`, `extend` (24 h) for the Doctor |
 | `GET` / `POST` | `/api/torrents/limits` | Read or update global DL/UL speed caps, alt-speed mode toggle, and evening schedule |
 | `GET` | `/api/backup/status` | Photo & media cloud backup status, quota, and restore test telemetry |
 | `GET` | `/api/photos/overview` | Per-user photo storage, ML schedule & job queue, Face-to-XMP export telemetry, and folder health |

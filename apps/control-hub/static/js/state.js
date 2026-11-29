@@ -6,6 +6,10 @@ export const state = {
   // Active workspace view: "overview" | "apps" | "backups" | "tvs" | "system"
   activeView: "overview",
 
+  // Unified media queue (Radarr/Sonarr + Download Doctor), keyed by upper-case torrent hash
+  mediaQueueByHash: new Map(),
+  mediaQueueVersion: 0,
+
   // Theme preference: "dark" | "light" | "system"
   themePreference: "dark",
 

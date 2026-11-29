@@ -169,6 +169,13 @@ SONARR_API_KEY = _api_key("SONARR_API_KEY", "sonarr.key")
 SEERR_URL = os.getenv("SEERR_URL", "http://127.0.0.1:5055")
 SEERR_API_KEY = _api_key("SEERR_API_KEY", "seerr.key")
 
+# Download Doctor (the media module's download_doctor.py, a root cron job). The hub reads its
+# status.json and writes protect / "give 24 h more" overrides into its overrides.d folder,
+# which the installer makes group-writable for the hub's user.
+DOCTOR_STATE_DIR = Path(os.getenv("DOCTOR_STATE_DIR", str(STATE_DIR / "download-doctor")))
+DOCTOR_STATUS_FILE = os.getenv("DOCTOR_STATUS_FILE", str(DOCTOR_STATE_DIR / "status.json"))
+DOCTOR_OVERRIDES_FILE = os.getenv("DOCTOR_OVERRIDES_FILE", str(DOCTOR_STATE_DIR / "overrides.d" / "control-hub.json"))
+
 
 def get_host_timezone() -> str:
     """Returns the configured host IANA timezone name or local tzname."""
