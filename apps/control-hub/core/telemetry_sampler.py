@@ -740,6 +740,11 @@ def _poll_qbittorrent():
                         "size_gb": round(size_b / (1024**3), 2),
                         "completed_gb": round(comp_b / (1024**3), 2),
                         "eta": format_eta(t.get("eta", 0), t_state),
+                        # Swarm, for the unified media queue (plan section 9.2).
+                        "seeds": int(t.get("num_seeds") or 0),
+                        "peers": int(t.get("num_leechs") or 0),
+                        "availability": round(float(t.get("availability") or 0), 3),
+                        "last_activity": int(t.get("last_activity") or 0),
                     })
         elif resp.status_code in (401, 403):
             status = "auth_failed"

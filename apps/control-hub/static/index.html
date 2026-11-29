@@ -35,7 +35,7 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="css/style.css?v=41" />
+  <link rel="stylesheet" href="css/style.css?v=42" />
 </head>
 <body>
   <a href="#main-content" class="skip-link">Skip to main content</a>
@@ -467,6 +467,22 @@
 
           <div id="torrent-downloads-list" class="ops-list-container">
             <div class="empty-state">Checking qBittorrent download queue&hellip;</div>
+          </div>
+        </section>
+
+        <!-- Download Doctor: stuck downloads, daily sweep, compact replacement (media pipeline plan 9.2) -->
+        <section class="panels console-sheet" id="download-doctor-panel" aria-labelledby="download-doctor-heading" hidden>
+          <div class="panel panel-head-strip panel-header-wrap">
+            <div class="panel-title-group">
+              <h2 id="download-doctor-heading">Download Doctor</h2>
+              <span class="panel-subtitle card-summary">Checking the Download Doctor&hellip;</span>
+            </div>
+            <div class="panel-actions">
+              <span id="doctor-mode-pill" class="badge-status-unknown">Checking&hellip;</span>
+            </div>
+          </div>
+          <div id="doctor-body" class="doctor-body">
+            <div class="empty-state">Checking the Download Doctor&hellip;</div>
           </div>
         </section>
 
@@ -2330,6 +2346,6 @@
   </div>
 
   <script src="/js/auth.js?v=6"></script>
-  <script type="module" src="/js/app.js?v=41"></script>
+  <script type="module" src="/js/app.js?v=42"></script>
 </body>
 </html>

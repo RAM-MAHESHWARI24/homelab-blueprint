@@ -2069,6 +2069,68 @@ td.ledger-cell-group {
   margin-top: var(--space-xs);
 }
 
+/* Unified media queue: the app's view of a torrent (media pipeline plan 9.2) */
+.torrent-media-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+  font-size: 0.8rem;
+}
+
+.torrent-media-title {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.btn-doc-link {
+  text-decoration: none;
+}
+
+/* Download Doctor card */
+.doctor-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  padding: var(--space-md) var(--space-lg);
+  background: var(--color-paper-2);   /* .panels paints the rule colour between its children */
+}
+
+.doctor-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  gap: var(--space-sm);
+  margin: 0;
+}
+
+.doctor-stats div {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3xs);
+}
+
+.doctor-stats dt {
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
+.doctor-stats dd {
+  margin: 0;
+  font-size: 1.1rem;
+  font-weight: 600;
+}
+
+.doctor-subhead {
+  margin: var(--space-xs) 0 0;
+  font-size: 0.9rem;
+}
+
+.doctor-note {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+}
+
 #btn-torrent-alt-speed[aria-pressed="true"] {
   border-color: var(--color-accent);
   color: var(--color-accent);

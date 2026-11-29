@@ -207,6 +207,96 @@ paths:
                         hash: { type: string }
                         state: { type: string, example: stalledDL }
                         health: { type: string, enum: [moving, stalled, queued, checking, seeding, paused] }
+                        seeds: { type: integer, description: "Seeds connected" }
+                        peers: { type: integer, description: "Peers connected" }
+                        availability: { type: number, description: "Distributed copies in the swarm; below 1 means some pieces exist nowhere" }
+                        last_activity: { type: integer, description: "Unix time of the last transfer" }
+
+  /api/media/queue:
+    get:
+      summary: Unified media queue
+      description: >-
+        One row per download, joining the Radarr/Sonarr queues with qBittorrent by download ID and
+        with the Download Doctor's status (media pipeline plan section 9.2). The app queues are cached
+        for 10 seconds. Torrents no app owns are not listed; /api/downloads/active has every torrent.
+      tags: [Media Ingest]
+      responses:
+        '200':
+          description: Queue rows
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  configured: { type: boolean, description: "Radarr or Sonarr key present" }
+                  errors: { type: array, items: { type: string } }
+                  doctor_configured: { type: boolean }
+                  doctor_mode: { type: string, enum: [watch-only, active, dry-run, "off"], nullable: true }
+                  watch_only_until: { type: string, format: date-time, nullable: true }
+                  recent: { type: array, description: "The Doctor's recent replacements (see /api/media/doctor)", items: { type: object } }
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        download_id: { type: string, description: "Upper-case torrent hash" }
+                        app: { type: string, enum: [radarr, sonarr] }
+                        title: { type: string, example: "Succession S01 (10 episodes)" }
+                        release: { type: string }
+                        profile: { type: string, nullable: true, example: "1080p Compact" }
+                        quality: { type: string, nullable: true }
+                        score: { type: integer, nullable: true, description: "Custom format score" }
+                        languages: { type: array, items: { type: string }, example: [HI, EN] }
+                        indexer: { type: string, nullable: true }
+                        size_gb: { type: number }
+                        progress: { type: number, nullable: true, description: "Percent, from qBittorrent" }
+                        health: { type: string, nullable: true }
+                        seeds: { type: integer, nullable: true }
+                        peers: { type: integer, nullable: true }
+                        availability: { type: number, nullable: true }
+                        app_state: { type: string, nullable: true, description: "The app's trackedDownloadState" }
+                        app_message: { type: string, nullable: true, description: "First status message, for example why an import is blocked" }
+                        doctor: { type: object, nullable: true, description: "The Doctor's problem row: reason, hours_bad, patience_hours, action" }
+                        doctor_note: { type: string, nullable: true, example: "auto-replace in 3 h 20 m" }
+                        protected: { type: boolean }
+                        extended_until: { type: number, nullable: true, description: "Unix time; the Doctor waits until then" }
+                        app_port: { type: integer, nullable: true }
+                        app_path: { type: string, nullable: true, example: "/movie/goldfinger-1964" }
+
+  /api/media/doctor:
+    get:
+      summary: Download Doctor status
+      description: >-
+        The Doctor's status.json (mode, problems, recent replacements with their outcome, daily sweep,
+        compact replacement and space report when present) and the protect / extend overrides in force.
+      tags: [Media Ingest]
+      responses:
+        '200':
+          description: "{configured, status, overrides: {protect, extend}}; configured is false when the Doctor is not installed"
+
+  /api/media/doctor/{download_id}/{action}:
+    post:
+      summary: Act on one download
+      description: >-
+        replace: remove through the owning app's queue, blocklist the release and search again (what the
+        Doctor does). remove: remove through the app without blocklist or search. protect / unprotect /
+        extend: written to the hub's file in the Doctor's overrides.d folder; extend gives the download
+        24 more hours. Owner only.
+      tags: [Media Ingest]
+      parameters:
+        - { name: download_id, in: path, required: true, schema: { type: string, pattern: "^[0-9a-fA-F]{32,64}$" } }
+        - { name: action, in: path, required: true, schema: { type: string, enum: [replace, remove, protect, unprotect, extend] } }
+      responses:
+        '200':
+          description: "{success, download_id, action}; replace/remove add {via, blocklisted, search_again}; overrides add {overrides}"
+        '400':
+          description: Invalid download id or action
+        '404':
+          description: No Radarr or Sonarr queue item has this download
+        '500':
+          description: The overrides file could not be written (the overrides.d folder is missing or not writable)
+        '502':
+          description: Radarr/Sonarr could not be asked or refused the removal
 
   /api/torrents/toggle-all:
     post:
@@ -491,7 +581,7 @@ paths:
   /api/cron/schedule/{job_id}:
     post:
       summary: Edit or Preview a Job Schedule
-      description: Updates or previews (`preview_only: true`) the daily execution time of an installed job and evaluates schedule clashes against Sleep Guard.
+      description: "Updates or previews (`preview_only: true`) the daily execution time of an installed job and evaluates schedule clashes against Sleep Guard."
       tags: [Automation]
       parameters:
         - name: job_id

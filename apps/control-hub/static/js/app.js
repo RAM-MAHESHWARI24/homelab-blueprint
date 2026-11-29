@@ -19,6 +19,7 @@ import { fetchSleepStatus, setupSleepGuard } from "./widgets/sleepGuard.js";
 import { drawLanSparkline, fetchSpeedometers, setupNetworkSpeed } from "./widgets/networkSpeed.js";
 import { fetchNetworkOverview, setupNetworkOverview } from "./widgets/networkOverview.js";
 import { setupCurrentDownloads } from "./widgets/currentDownloads.js";
+import { fetchDownloadDoctor, setupDownloadDoctor } from "./widgets/downloadDoctor.js";
 import { fetchBackupStatus, setBackupVisibilityCallback, setupBackupSync } from "./widgets/backupSync.js";
 import { fetchPhotosOverview, setupPhotosHub } from "./widgets/photosHub.js";
 import { fetchTvUpdaterStatus, setTvVisibilityCallback, setupTvUpdater } from "./widgets/tvUpdater.js";
@@ -150,6 +151,7 @@ async function pollMediumTelemetry() {
     fetchServices(),
     fetchIndexerStatus(),
     fetchMediaHub(),
+    fetchDownloadDoctor(),
     fetchAlerts(),
     fetchNetplanStatus(),
     fetchNetworkOverview(),
@@ -322,6 +324,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   setupNetworkSpeed();
   setupNetworkOverview();
   setupCurrentDownloads();
+  setupDownloadDoctor();
   setupBackupSync();
   setupPhotosHub();
   setupStorageHub();

@@ -17,6 +17,7 @@ from core.telemetry_sampler import sampler_health, start_telemetry_sampler
 from widgets.sleep_guard import sleep_guard_bp
 from widgets.network_speed import network_speed_bp
 from widgets.current_downloads import current_downloads_bp
+from widgets.download_doctor import download_doctor_bp
 from widgets.backup_sync import backup_sync_bp
 from widgets.system_vitals import system_vitals_bp
 from widgets.storage_ops import storage_ops_bp
@@ -146,6 +147,7 @@ def create_app():
     app.register_blueprint(sleep_guard_bp)
     app.register_blueprint(network_speed_bp)
     app.register_blueprint(current_downloads_bp)
+    app.register_blueprint(download_doctor_bp)
     app.register_blueprint(backup_sync_bp)
     app.register_blueprint(system_vitals_bp)
     app.register_blueprint(storage_ops_bp)

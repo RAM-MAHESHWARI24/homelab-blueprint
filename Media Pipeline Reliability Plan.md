@@ -1039,6 +1039,14 @@ Replace the raw qBittorrent list in **Apps → Current Downloads** with one queu
 
 Also show a **"Recently replaced"** list with the outcome: did the replacement import, and how fast.
 
+- **Implemented (Phase 3, second PR):**
+  - **Join, not replacement.** Apps → Current Downloads keeps every torrent (manual ones too) and adds the app's view to each one an app owns: clean title (a season pack is one row, "S01 (10 episodes)"), profile, quality, score, language badges, indexer, swarm (seeds, peers, availability, from the sampler) and the Doctor's countdown ("would replace in 3 h 18 m"). For those torrents the qBittorrent deletes give way to Replace now, Remove only, Protect, Give 24 h more and Open in Radarr/Sonarr (the title's page, where interactive search lives). `GET /api/media/queue` caches the app queues for 10 seconds and is polled only while the Apps view is open.
+  - **Doctor card.** Mode, counts, the downloads being watched, "Recently replaced" and the daily sweep; compact replacement and the space report appear once Phase 2b runs.
+  - **Recently replaced with outcome.** The Doctor keeps app, reason and action in its history and lists the last 10 in `status.json` as `recent`. For real replacements it checks the app's history for an import after the replacement (at most 5 lookups per run, until it imports or 7 days pass) and records `imported_after_hours`.
+  - **Overrides.** The Doctor's state folder is root-owned, so the hub writes `overrides.d/control-hub.json`; the Doctor reads `overrides.json` plus `overrides.d/*.json` (protect lists joined, latest deadline wins, anything that isn't a hash ignored). The installer creates `overrides.d` as `2775 root:homelab`. Existing installs: `sudo install -d -m 2775 -g homelab /var/lib/homelab/download-doctor/overrides.d`.
+  - **Status rows carry the torrent hash**, so the hub can join them.
+  - The alert rules (section 9.8) stay in the third PR, as planned.
+
 ### 9.3 Release profiles card
 
 - **Status:** profile pack version, last apply, and **drift checks** with a "Re-apply" button.

@@ -12,9 +12,10 @@ The Download Doctor finds downloads that will never finish and replaces them thr
 6. [Compact replacement of oversized TV](#compact-replacement-of-oversized-tv)
 7. [Weekly space report](#weekly-space-report)
 8. [Files it writes](#files-it-writes)
-9. [Commands](#commands)
-10. [Switching it off](#switching-it-off)
-11. [Troubleshooting](#troubleshooting)
+9. [In the Control Hub](#in-the-control-hub)
+10. [Commands](#commands)
+11. [Switching it off](#switching-it-off)
+12. [Troubleshooting](#troubleshooting)
 
 ## What it does
 
@@ -26,7 +27,7 @@ The Download Doctor finds downloads that will never finish and replaces them thr
 | `compact` | Hourly (a new pick every 6 hours) | Replaces oversized TV seasons with smaller releases, one title at a time, and deletes the old files only after the new ones have imported |
 | `space` | Sundays at 08:00 | Reports space that could be reclaimed; deletes nothing |
 
-Removing a dead torrent in qBittorrent, or with the Control Hub's delete button, is not the same: the app neither blocklists it nor searches again, so its next search can grab the same dead torrent.
+Removing a dead torrent directly in qBittorrent is not the same: the app neither blocklists it nor searches again, so its next search can grab the same dead torrent. The Control Hub's buttons go through the app ([In the Control Hub](#in-the-control-hub)).
 
 ## When a download counts as stuck
 
@@ -103,11 +104,28 @@ Under `/var/lib/homelab/download-doctor/`:
 
 | File | What |
 | :--- | :--- |
-| `status.json` | The latest summary: mode, downloads with problems and how long they have been stuck, actions in the last 24 hours, titles that need attention, alerts, the last sweep and prune, the compact job (title in flight, per-title results, GB saved) and the space report. The Control Hub will show it as a card |
+| `status.json` | The latest summary: mode, downloads with problems and how long they have been stuck, actions in the last 24 hours, titles that need attention, alerts, the last sweep and prune, the compact job (title in flight, per-title results, GB saved), the space report, and the last 10 replacements with their outcome (`recent`). The Control Hub's Download Doctor card shows it |
 | `actions.jsonl` | One line per decision: time, app, title, reason, hours stuck, indexer, action and result. Rotated at 1 MB |
 | `state.json` | Strikes and history; survives restarts and updates |
-| `overrides.json` | Optional, written by you or (later) the Control Hub: `{"protect": ["<hash>"], "extend": {"<hash>": <unix time>}}` exempts a torrent, or gives it unlimited patience until a time |
+| `overrides.json` | Optional, written by you: `{"protect": ["<hash>"], "extend": {"<hash>": <unix time>}}` exempts a torrent, or gives it unlimited patience until a time |
+| `overrides.d/*.json` | The same format, read together with `overrides.json` (protect lists joined, the latest deadline wins). The Control Hub writes `overrides.d/control-hub.json`; the installer makes the folder writable for the hub's user (`2775 root:homelab`) |
 | `cron.log` | Output of the scheduled runs |
+
+## In the Control Hub
+
+**Apps → Download Doctor** shows the mode (watch-only until a date, active or off), the downloads being watched with how long they have been bad and the next step, the recently replaced titles with their outcome ("imported after 1.2 h", "waiting for an import", "no import within 7 days"), and the last daily sweep. Once compact replacement and the space report run, their results show there too.
+
+**Apps → Current Downloads** joins each torrent with the app that owns it: the clean title (the movie, the episode, or "S01 (10 episodes)" for a season pack), its profile, quality, score, languages and indexer, the swarm (seeds, peers, availability) and the Doctor's countdown ("would replace in 3 h 18 m", or "auto-replace in …" once active). For those downloads the qBittorrent delete buttons are replaced by:
+
+| Button | What it does |
+| :--- | :--- |
+| **Replace now** | What the Doctor would do: removes it through Radarr/Sonarr, blocklists the release, and the app searches for the next-best one |
+| **Remove only** | Removes it through the app, without blocklisting or a new search |
+| **Protect** / **Unprotect** | The Doctor leaves it alone (written to `overrides.d/control-hub.json`) |
+| **Give 24 h more** | The Doctor waits 24 more hours before acting |
+| **Open in Radarr/Sonarr** | The title's page, where an interactive search shows every release and why each was rejected |
+
+Torrents no app owns keep the plain qBittorrent actions. The hub reads `status.json` and writes only its overrides file; the endpoints are `GET /api/media/queue`, `GET /api/media/doctor` and `POST /api/media/doctor/{download_id}/{action}` ([OpenAPI](../apps/control-hub/docs/openapi.yaml)).
 
 ## Commands
 
@@ -131,7 +149,8 @@ Set `MEDIA_STUCK_DOWNLOADS=off` in `/etc/homelab/mediaserver.env` (the Setup Wiz
 ## Troubleshooting
 
 * **Nothing happens.** Check `status.json`: `mode` (`watch-only` for the first 7 days, `off` when switched off), `grace` (just woke up, qBittorrent offline, thin DHT, circuit breaker) and `errors` (an app or qBittorrent unreachable).
-* **A download I want to keep was flagged.** Tag it `keep` in qBittorrent, or add its hash to `protect` in `overrides.json`.
+* **A download I want to keep was flagged.** Press **Protect** on it in the Control Hub (Apps → Current Downloads), tag it `keep` in qBittorrent, or add its hash to `protect` in `overrides.json`.
+* **The Control Hub says it cannot save a protect.** The `overrides.d` folder is missing on an install from before the Control Hub card. Create it: `sudo install -d -m 2775 -g homelab /var/lib/homelab/download-doctor/overrides.d`.
 * **The same title keeps failing.** After 3 replacements in 7 days it shows under `needs_attention`. Search it interactively in the app: every result shows why it was rejected. See [Why isn't it downloading?](MEDIA_RELEASE_PROFILES.md#why-isnt-it-downloading).
 * **Too many searches.** The sweep is capped at 10 titles a day; replacements at 3 per check and 15 per day.
 
