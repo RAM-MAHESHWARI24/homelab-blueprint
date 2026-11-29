@@ -491,7 +491,7 @@ paths:
   /api/cron/schedule/{job_id}:
     post:
       summary: Edit or Preview a Job Schedule
-      description: Updates or previews (`preview_only: true`) the daily execution time of an installed job and evaluates schedule clashes against Sleep Guard.
+      description: "Updates or previews (`preview_only: true`) the daily execution time of an installed job and evaluates schedule clashes against Sleep Guard."
       tags: [Automation]
       parameters:
         - name: job_id
