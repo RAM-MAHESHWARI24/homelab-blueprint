@@ -58,11 +58,15 @@ const RULE_FIELDS = {
     { key: "celsius", label: "above °C", min: 50, max: 105 },
     { key: "minutes", label: "for minutes", min: 1, max: 60 },
   ],
+  indexer_degraded: [{ key: "percent", label: "imports below %", min: 5, max: 90 }],
+  disk_forecast: [{ key: "days", label: "full within days", min: 3, max: 180 }],
 };
 
 const RULE_ORDER = [
   "backup_failed", "drive_unreachable", "restore_test_failed", "backup_stale", "disk_critical", "disk_warning",
   "container_down", "cpu_temp", "tv_update_failed", "signin_failures", "app_updates",
+  "disk_forecast", "download_doctor_paused", "download_needs_attention", "profile_drift", "indexer_degraded",
+  "library_language_mismatch", "library_tv_incompatible",
 ];
 
 const SEVERITY_TEXT = { critical: "Critical", warning: "Warning", info: "Info" };

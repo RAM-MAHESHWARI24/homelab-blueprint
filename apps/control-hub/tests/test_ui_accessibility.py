@@ -323,7 +323,7 @@ class TestControlHubUiAccessibility(unittest.TestCase):
             return jsonify({
                 "requests": {"configured": True, "reachable": True, "items": [{"id": 7, "type": "movie", "title": "Dune", "requested_by": "Alex", "waiting_reason": "Pending approval"}]},
                 "calendar": {"configured": True, "reachable": True, "items": [{"kind": "movie", "title": "Arrival", "date": "2026-11-27", "has_file": False}]},
-                "library": {"jellyfin": {"configured": True, "reachable": True, "recent": [{"name": "Andor", "type": "Series", "year": 2025}]}, "wanted_configured": True, "wanted": [{"kind": "movie", "title": "Inception"}]},
+                "library": {"jellyfin": {"configured": True, "reachable": True, "recent": [{"name": "Andor", "type": "Series", "year": 2025}]}, "wanted_configured": True, "wanted": [{"kind": "movie", "title": "Inception", "title_kind": "movie", "title_id": 31, "profile_id": 9, "profile": "1080p Compact"}]},
             })
 
         cls.app.view_functions["indexers.indexers_health"] = mock_indexers_health
@@ -353,10 +353,38 @@ class TestControlHubUiAccessibility(unittest.TestCase):
                                 "profile": "1080p Compact", "quality": "Bluray-1080p", "score": 5010,
                                 "languages": ["HI", "EN"], "indexer": "1337x", "seeds": 0, "peers": 3,
                                 "availability": 0.41, "doctor_note": "would replace in 3 h 18 m", "protected": False,
-                                "app_port": 7878, "app_path": "/movie/goldfinger-1964", "app_message": None}]})
+                                "app_port": 7878, "app_path": "/movie/goldfinger-1964", "app_message": None,
+                                "title_kind": "movie", "title_id": 12}]})
 
         cls.app.view_functions["download_doctor.get_doctor"] = mock_doctor
         cls.app.view_functions["download_doctor.get_media_queue"] = mock_media_queue
+
+        def mock_profiles():
+            from flask import jsonify
+            return jsonify({"configured": True, "running": None, "stale": False, "can_run": True, "can_edit": True,
+                            "profiles": {"compact": "1080p Compact", "family": "1080p Family"}, "status": {
+                "schema": 1, "pack_version": 1, "checked_at": "2026-11-29T07:00:00Z", "check_ok": True, "in_sync": False,
+                "drift_since": "2026-11-29T05:00:00Z", "errors": [], "notes": [],
+                "settings": {"enabled": True, "language_name": "Hindi", "default_profile": "compact",
+                             "default_profile_name": "1080p Compact", "codecs": ["hevc"], "seeding": "while-it-helps",
+                             "public_trackers": True, "stuck_downloads": "replace"},
+                "choices": {"languages": ["Hindi", "Tamil", "Telugu"], "default_profiles": {"compact": "1080p Compact", "family": "1080p Family"},
+                            "codecs": ["hevc", "av1", "dv"], "seeding": ["while-it-helps", "off"], "stuck_downloads": ["replace", "off"]},
+                "changes": [{"app": "radarr", "change": "update profile 1080p Compact",
+                             "detail": ["score Lang · Hindi + Original: 0 -> 2000", "quality order differs (wanted: one merged HD group at the top)"]}],
+                "findings": [{"app": "sonarr", "kind": "blackhole", "message": "Download client Usenet Blackhole (UsenetBlackhole) is enabled",
+                              "hint": "Remove it in Sonarr > Settings > Download Clients."}],
+                "last_apply": {"at": "2026-11-28T10:00:00Z", "ok": True, "changed": 12, "failed": 0},
+            }})
+
+        def mock_titles():
+            from flask import jsonify
+            return jsonify({"configured": True, "errors": [], "total": 1, "counts": {"compact": 102, "family": 1},
+                            "items": [{"kind": "movie", "id": 44, "title": "Sholay", "year": 1975, "profile": "1080p Family",
+                                       "profile_slug": "family", "has_file": True}]})
+
+        cls.app.view_functions["media_profiles.get_profiles"] = mock_profiles
+        cls.app.view_functions["media_profiles.get_titles"] = mock_titles
 
         def mock_photos_overview():
             from flask import jsonify
@@ -949,7 +977,8 @@ class TestControlHubUiAccessibility(unittest.TestCase):
             modal = page.locator("#alerts-modal")
             modal.wait_for(state="visible", timeout=5000)
             page.wait_for_selector("#alerts-channels fieldset[data-channel='ntfy']")
-            self.assertEqual(page.locator("#alerts-rules [data-rule]").count(), 11)
+            self.assertEqual(page.locator("#alerts-rules [data-rule]").count(), 18)  # 11 + 7 media pipeline rules
+            self.assertTrue(page.is_visible("#alerts-rule-disk_forecast-days"), "rule options get labelled inputs")
             page.click("#alerts-channels fieldset[data-channel='ntfy'] button:has-text('New topic')")
             topic = page.input_value("#alerts-ntfy-topic")
             self.assertTrue(topic.startswith("homelab-") and len(topic) >= 20)
@@ -1241,6 +1270,33 @@ class TestControlHubUiAccessibility(unittest.TestCase):
             finally:
                 context.close()
 
+    def test_release_profiles_card_accessible(self) -> None:
+        for width, height in ((1366, 900), (360, 800)):
+            context, page, console_errors, page_errors, _ = self._new_authenticated_page(width, height, "#/apps")
+            try:
+                page.wait_for_selector("#release-profiles-panel:not([hidden]) .doctor-stats", timeout=8000)
+                body = page.inner_text("#profiles-body")
+                for text in ("Hindi", "1080p Compact", "update profile 1080p Compact", "Usenet Blackhole", "Download Clients"):
+                    self.assertIn(text, body)
+                self.assertIn("Drift found", page.inner_text("#profiles-state-pill"))
+                page.click("#profiles-prefs-details > summary")
+                self.assertEqual(page.input_value("#profiles-pref-language"), "Hindi")
+                self.assertTrue(page.is_checked('#profiles-prefs-form input[value="hevc"]'))
+                page.click("#profiles-titles-details > summary")
+                page.wait_for_selector("#profiles-titles-list button[data-switch-id]", timeout=8000)
+                self.assertIn("Move to 1080p Compact", page.inner_text("#profiles-titles-list"))
+                self.assertIn("(1)", page.inner_text("#profiles-titles-summary"))
+                self._assert_layout_and_touch_targets(page, width, f"apps-profiles@{width}")
+                self._assert_axe_wcag_aa(page, f"dark:apps-profiles@{width}x{height}")
+                page.click("#btn-theme-toggle")
+                page.wait_for_function("() => document.documentElement.dataset.theme === 'light'")
+                page.wait_for_timeout(600)
+                self._assert_axe_wcag_aa(page, f"light:apps-profiles@{width}x{height}")
+                self.assertEqual(page_errors, [])
+                self.assertEqual(console_errors, [])
+            finally:
+                context.close()
+
     def test_download_doctor_card_and_enriched_queue_accessible(self) -> None:
         from core import telemetry_sampler
 
@@ -1270,6 +1326,8 @@ class TestControlHubUiAccessibility(unittest.TestCase):
                     self.assertFalse(page.locator(".btn-tor-delete-files").is_visible(),
                                      "app-owned downloads use the app's actions, not qBittorrent's deletes")
                     self.assertTrue(page.get_attribute(".btn-doc-link", "href").endswith(":7878/movie/goldfinger-1964"))
+                    page.wait_for_selector(".btn-doc-family:not([hidden])", timeout=8000)
+                    self.assertEqual(page.inner_text(".btn-doc-family"), "Move to 1080p Family")
                     self._assert_layout_and_touch_targets(page, width, f"apps-doctor@{width}")
                     self._assert_axe_wcag_aa(page, f"dark:apps-doctor@{width}x{height}")
                     page.click("#btn-theme-toggle")

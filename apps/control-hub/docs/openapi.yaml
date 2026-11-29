@@ -262,6 +262,8 @@ paths:
                         extended_until: { type: number, nullable: true, description: "Unix time; the Doctor waits until then" }
                         app_port: { type: integer, nullable: true }
                         app_path: { type: string, nullable: true, example: "/movie/goldfinger-1964" }
+                        title_kind: { type: string, enum: [movie, series], description: "For the 1080p Family switch" }
+                        title_id: { type: integer, nullable: true, description: "Radarr movie id or Sonarr series id" }
 
   /api/media/doctor:
     get:
@@ -297,6 +299,125 @@ paths:
           description: The overrides file could not be written (the overrides.d folder is missing or not writable)
         '502':
           description: Radarr/Sonarr could not be asked or refused the removal
+
+  /api/media/profiles:
+    get:
+      summary: Release profiles status
+      description: >-
+        The status.json of the media module's 30-minute `wire_arr.py profiles check` (a root cron job):
+        pack version, the wizard's release choices and the allowed values, differences that Re-apply fixes
+        (`changes`), differences that need a manual step, each with its `hint` (`findings`: old profiles or
+        formats, enabled blackhole download clients, profiles whose minimum score cannot be reached), when
+        drift was first seen and the last apply. `running` is set while a check or apply runs; `stale` when
+        the last check is over 3 hours old. Owner only.
+      tags: [Media Ingest]
+      responses:
+        '200':
+          description: "{configured, status, running, stale, can_run, can_edit, profiles: {compact, family}}"
+
+  /api/media/profiles/apply:
+    post:
+      summary: Re-apply the release profile pack
+      description: >-
+        Starts `homelab-media-profiles apply` (root helper, one sudoers line) in the background: the pack is
+        applied with the choices in mediaserver.env and status.json then lists what is left. Poll
+        /api/media/profiles. Owner only.
+      tags: [Media Ingest]
+      responses:
+        '202':
+          description: Started
+        '409':
+          description: A check or apply is already running
+        '503':
+          description: The helper is not installed (re-run the installer)
+
+  /api/media/profiles/check:
+    post:
+      summary: Check the apps against the pack now
+      description: Starts `homelab-media-profiles check` in the background (read-only; the cron job runs it every 30 minutes). Owner only.
+      tags: [Media Ingest]
+      responses:
+        '202':
+          description: Started
+        '409':
+          description: A check or apply is already running
+        '503':
+          description: The helper is not installed
+
+  /api/media/profiles/preferences:
+    put:
+      summary: Change the release preferences
+      description: >-
+        Saves the Setup Wizard's release choices through homelab-config-apply (config.json and
+        mediaserver.env, validated with the wizard's own rules: 1080p Family needs a second language), then
+        re-applies the pack when something changed. A new default profile also becomes Seerr's default for
+        requests. Owner only.
+      tags: [Media Ingest]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                language: { type: string, description: "Second audio language, or empty for none", example: Hindi }
+                default_profile: { type: string, enum: [compact, family] }
+                codecs: { type: array, items: { type: string, enum: [hevc, av1, dv] } }
+                seeding: { type: string, enum: [while-it-helps, "off"] }
+                stuck_downloads: { type: string, enum: [replace, "off"] }
+      responses:
+        '200':
+          description: "{success, changes: [{field, old, new}], notes}"
+        '400':
+          description: "No known field, or rejected values: {error, errors}"
+        '502':
+          description: The settings helper did not answer
+        '503':
+          description: Not an installed blueprint (homelab-config-apply is missing)
+
+  /api/media/titles:
+    get:
+      summary: Find library titles for the 1080p Family switch
+      description: >-
+        Movies and series whose title contains `q` (at most 25), or with `profile=family` every title on that
+        pack profile, plus the number of titles on each pack profile. Owner only.
+      tags: [Media Ingest]
+      parameters:
+        - { name: q, in: query, schema: { type: string, maxLength: 80 } }
+        - { name: profile, in: query, schema: { type: string, enum: [compact, family] } }
+      responses:
+        '200':
+          description: "{configured, items: [{kind, id, title, year, profile, profile_slug, has_file}], total, counts, errors}"
+
+  /api/media/titles/{kind}/{id}/profile:
+    post:
+      summary: Move one title to 1080p Compact or 1080p Family
+      description: >-
+        Sets the title's quality profile through Radarr's or Sonarr's editor API and, unless `search` is
+        false, starts a search for it at once. Owner only.
+      tags: [Media Ingest]
+      parameters:
+        - { name: kind, in: path, required: true, schema: { type: string, enum: [movie, series] } }
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [profile]
+              properties:
+                profile: { type: string, enum: [compact, family] }
+                search: { type: boolean, default: true }
+      responses:
+        '200':
+          description: "{success, kind, id, profile, profile_slug, searched, via}"
+        '400':
+          description: Unknown kind or profile
+        '404':
+          description: The app has no such title
+        '409':
+          description: The app has no such profile (1080p Family needs a second audio language)
+        '502':
+          description: Radarr/Sonarr could not be reached
 
   /api/torrents/toggle-all:
     post:

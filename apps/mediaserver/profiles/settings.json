@@ -22,6 +22,14 @@
         "when_recycle_bin_set_by_pack": true
       }
     },
+    "config/downloadclient": {
+      "autoRedownloadFailed": {
+        "set": true
+      },
+      "autoRedownloadFailedFromInteractiveSearch": {
+        "set": true
+      }
+    },
     "delayprofile": {
       "bypassIfAboveCustomFormatScore": {
         "set": true
@@ -39,6 +47,14 @@
       "recycleBinCleanupDays": {
         "set": 7,
         "when_recycle_bin_set_by_pack": true
+      }
+    },
+    "config/downloadclient": {
+      "autoRedownloadFailed": {
+        "set": true
+      },
+      "autoRedownloadFailedFromInteractiveSearch": {
+        "set": true
       }
     },
     "delayprofile": {

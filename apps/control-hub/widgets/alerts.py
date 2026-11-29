@@ -5,7 +5,10 @@ core/alerts.py; this module wires its collectors to the hub's data sources and
 exposes the settings to the dashboard.
 """
 
+import json
+import shutil
 import subprocess
+import time
 from datetime import datetime
 
 from flask import Blueprint, jsonify, request
@@ -16,16 +19,19 @@ from config import (
     BACKUP_CRON_FILE,
     BACKUP_STALE_HOURS,
     BACKUP_STATUS_FILE,
+    DOCTOR_STATUS_FILE,
     HDD_DATA,
     MEDIA_BACKUP_CRON_FILE,
     MEDIA_BACKUP_STATUS_FILE,
     HDD_MEMORIES,
     SERVICES_CATALOG,
+    STORAGE_HISTORY_FILE,
     TV_UPDATER_LOG_FILE,
     TV_UPDATER_PY,
     get_tz_abbr,
 )
-from core import alerts, auth, backup_health
+from core import alerts, auth, backup_health, storage_sizes
+from widgets import media_profiles
 from widgets import updates as updates_widget
 
 alerts_bp = Blueprint("alerts", __name__)
@@ -86,7 +92,45 @@ def collect(engine: alerts.AlertEngine, state: dict) -> list:
 
     if config["rules"].get("app_updates", {}).get("enabled", True):
         conditions += alerts.collect_updates(updates_widget.get_updates_report(refresh_mode="due"), state)
+
+    conditions += collect_media(config, state)
     return conditions
+
+
+def _rule_on(config: dict, rule: str) -> bool:
+    return config["rules"].get(rule, {}).get("enabled", True)
+
+
+def _read_doctor_status():
+    try:
+        with open(DOCTOR_STATUS_FILE, encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def collect_media(config: dict, state: dict) -> list:
+    """Media pipeline rules (plan section 9.8). Each source is skipped when it is not installed;
+    the app-history ones are cached in widgets/media_profiles.py, so a tick stays cheap."""
+    out = []
+    out += alerts.collect_doctor(_read_doctor_status())
+    profiles = media_profiles.read_status()
+    out += alerts.collect_profile_drift(profiles, time.time())
+    if media_profiles._apps():
+        if _rule_on(config, "indexer_degraded"):
+            out += alerts.collect_indexers(config, media_profiles.indexer_report())
+        if _rule_on(config, "library_language_mismatch") or _rule_on(config, "library_tv_incompatible"):
+            language = ((profiles or {}).get("settings") or {}).get("language_name") or ""
+            out += alerts.collect_imports(media_profiles.recent_imports(), state, language)
+    if HDD_DATA and _rule_on(config, "disk_forecast"):
+        try:
+            du = shutil.disk_usage(HDD_DATA)
+            forecast = storage_sizes.compute_fill_forecast(STORAGE_HISTORY_FILE, HDD_DATA, du.used, du.total)
+            out += alerts.collect_disk_forecast(config, forecast, HDD_DATA)
+        except OSError:
+            pass
+    return out
 
 
 engine = alerts.AlertEngine(ALERTS_CONFIG_FILE, ALERTS_STATE_FILE, collect)

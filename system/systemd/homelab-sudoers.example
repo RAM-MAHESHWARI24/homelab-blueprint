@@ -40,6 +40,9 @@ homelab ALL=(ALL) NOPASSWD: /usr/bin/systemctl start --no-block photo-restore-te
 # Backup remote: list | test REMOTE | set REMOTE (the helper validates REMOTE itself)
 homelab ALL=(ALL) NOPASSWD: /usr/local/sbin/homelab-backup-remote *
 homelab ALL=(ALL) NOPASSWD: /usr/bin/python3 {{INSTALL_DIR}}/apps/mediaserver/scripts/media_config_backup.py
+# Release profiles card: check | apply (the helper takes no other argument)
+homelab ALL=(ALL) NOPASSWD: /usr/local/sbin/homelab-media-profiles check
+homelab ALL=(ALL) NOPASSWD: /usr/local/sbin/homelab-media-profiles apply
 
 # Self-restart after configuration changes & audited updates/storage/config helpers
 homelab ALL=(ALL) NOPASSWD: /usr/bin/systemctl restart control-hub.service

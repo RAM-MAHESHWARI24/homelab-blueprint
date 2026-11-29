@@ -122,11 +122,13 @@ MEDIA_SEEDING=while-it-helps          # or off
 
 ```bash
 python3 scripts/wire_arr.py profiles apply   --config-dir ./config --env-file .env   # idempotent
-python3 scripts/wire_arr.py profiles check   --config-dir ./config --env-file .env   # drift; exit 1 when out of sync
+python3 scripts/wire_arr.py profiles check   --config-dir ./config --env-file .env   # drift and manual steps; exit 1 when out of sync
 python3 scripts/wire_arr.py profiles migrate --config-dir ./config --env-file .env --dry-run   # older setups
 ```
 
 Only formats with the pack's prefixes (`Lang ·`, `Res ·`, `Junk ·`, ...) and the profiles `1080p Compact` and `1080p Family` are changed; your own formats and profiles are left alone. The full guide (ranking, every format and score, moving from Recyclarr, a "why isn't it downloading?" checklist): [release profiles and dual audio](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/blob/main/docs/MEDIA_RELEASE_PROFILES.md). Watching on Android TVs from the Samba share: [playing over SMB with Nova](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/blob/main/docs/SMB_PLAYBACK_WITH_NOVA.md).
+
+Inside the blueprint, [`host/cron/mediaserver-profiles`](host/cron/mediaserver-profiles) runs `profiles check --status-file ...` every 30 minutes. The Control Hub's Release Profiles card shows the result (drift Re-apply fixes, and manual steps such as an enabled blackhole download client) and can re-apply the pack, change the choices and move single titles to `1080p Family`.
 
 **Using Recyclarr instead:** set `MEDIA_PROFILES=off` so the pack leaves profiles alone, and never run both against the same profiles. Recyclarr cannot define custom formats, so the language formats are not available that way.
 

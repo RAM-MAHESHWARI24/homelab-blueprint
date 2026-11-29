@@ -11,10 +11,11 @@ How the media stack decides which release to download, the two profiles it insta
 5. [Choosing and changing your settings](#choosing-and-changing-your-settings)
 6. [Moving a title to the other profile](#moving-a-title-to-the-other-profile)
 7. [Commands](#commands)
-8. [Moving from Recyclarr](#moving-from-recyclarr)
-9. [Using Recyclarr instead](#using-recyclarr-instead)
-10. [Why isn't it downloading?](#why-isnt-it-downloading)
-11. [Seeding and qBittorrent](#seeding-and-qbittorrent)
+8. [Drift checks in the Control Hub](#drift-checks-in-the-control-hub)
+9. [Moving from Recyclarr](#moving-from-recyclarr)
+10. [Using Recyclarr instead](#using-recyclarr-instead)
+11. [Why isn't it downloading?](#why-isnt-it-downloading)
+12. [Seeding and qBittorrent](#seeding-and-qbittorrent)
 
 ## How Radarr and Sonarr rank releases
 
@@ -125,12 +126,14 @@ The Setup Wizard's **Release preferences** step asks five questions and writes t
 | Default profile for new titles | `MEDIA_DEFAULT_PROFILE` | `compact`, `family` (`1080p Family`, needs a language) |
 | What your TVs and players decode | `MEDIA_CODECS` | `hevc`; add `av1` and/or `dv` if they decode them; remove `hevc` if they cannot (HEVC is then blocked) |
 | Seeding | `MEDIA_SEEDING` | `while-it-helps`, `off` |
-| Stuck downloads | `MEDIA_STUCK_DOWNLOADS` | `replace`, `off` (used by the Download Doctor, a later release) |
+| Stuck downloads | `MEDIA_STUCK_DOWNLOADS` | `replace`, `off` (used by the [Download Doctor](DOWNLOAD_DOCTOR.md)) |
 | Manage release profiles | `MEDIA_PROFILES` | `on`, `off` |
 
 Two more keys are not wizard questions: `MEDIA_PUBLIC_TRACKERS` (`on`/`off`, see below).
 
-To change an answer later, edit the file and re-apply:
+To change an answer later, open **Control Hub → Apps → Release Profiles → Change release preferences** and press **Save and re-apply**. The hub saves the choice in `config.json` and `mediaserver.env` (through the `homelab-config-apply` helper, with the wizard's checks: `1080p Family` needs a second language), re-applies the pack, and makes a new default profile Seerr's default for requests too.
+
+Without the hub, edit the file and re-apply:
 
 ```bash
 sudoedit /etc/homelab/mediaserver.env          # e.g. MEDIA_SECOND_LANGUAGE=Tamil
@@ -156,7 +159,8 @@ A title with no healthy 1080p release gets nothing in `1080p Compact`, which tak
 | Where | How |
 | :--- | :--- |
 | New request in Seerr | Users with the **Advanced Requests** permission pick the profile when requesting |
-| Existing title | Radarr/Sonarr → the title → Edit → Quality Profile, then search. For many titles, use the mass editor (Movies → Select) |
+| Existing title | Control Hub: **Move to 1080p Family** (or back to Compact) on the title's download in Apps → Current Downloads, on the wanted list, or under **1080p Family titles** on the Release Profiles card, which also finds any title in the library. The hub changes the profile and starts a search at once |
+| Existing title, in the app | Radarr/Sonarr → the title → Edit → Quality Profile, then search. For many titles, use the mass editor (Movies → Select) |
 | Default for everyone | `MEDIA_DEFAULT_PROFILE` (Seerr's default on a fresh install) |
 
 ## Commands
@@ -168,7 +172,8 @@ cd /opt/homelab-blueprint/apps/mediaserver
 # Apply (idempotent; safe to re-run)
 sudo python3 scripts/wire_arr.py profiles apply --config-dir /srv/homelab/appdata/mediaserver \
   --env-file /etc/homelab/mediaserver.env --data-dir /mnt/hdd/data
-# Drift: what differs from the pack (exit 0 in sync, 1 drift, 2 error); --json for scripts
+# Drift: what differs from the pack and what needs a manual step (exit 0 in sync, 1 drift, 2 error);
+# --json for scripts, --status-file to write the Control Hub's status file
 sudo python3 scripts/wire_arr.py profiles check --config-dir /srv/homelab/appdata/mediaserver \
   --env-file /etc/homelab/mediaserver.env
 # One-off cleanup of an older setup; prints the plan and changes nothing with --dry-run
@@ -183,9 +188,23 @@ What `apply` changes, and nothing else:
 * custom formats with the pack's prefixes (created or updated);
 * the `1080p Compact` and `1080p Family` profiles (updated in place, so Seerr's profile IDs stay valid);
 * size limits for the qualities listed above;
-* Radarr's soft-subtitle whitelist (merged, never shrunk); the recycle bin (`/data/media/.recycle`, 7 days) only if none is set; the default delay profile's "bypass if score ≥ 4000";
+* Radarr's soft-subtitle whitelist (merged, never shrunk); the recycle bin (`/data/media/.recycle`, 7 days) only if none is set; the default delay profile's "bypass if score ≥ 4000"; **Redownload Failed** and **Redownload Failed from Interactive Search** on (Download clients; the Download Doctor's replacements rely on them);
 * Prowlarr: Full Sync on the Radarr and Sonarr links, minimum seeders 4 on the default app profile, and a `Live seeders` app profile (minimum 2) to assign to indexers with accurate counts;
 * qBittorrent: the seeding, queue, schedule, tracker and excluded-file settings below, and the `radarr` and `tv-sonarr` categories.
+
+## Drift checks in the Control Hub
+
+The installer schedules `profiles check` every 30 minutes (`/etc/cron.d/mediaserver-profiles`, read-only). It writes `/var/lib/homelab/media-profiles/status.json` (no secrets), which the **Release Profiles** card on Control Hub → Apps shows:
+
+* the pack version, your choices and the last re-apply;
+* **Differences Re-apply fixes**: anything `apply` would change. That covers the quality order, every score, the Radarr profile language (`Any`), the soft-subtitle whitelist, size limits, Prowlarr Full Sync and minimum seeders, Redownload Failed, the recycle bin, the delay profile and the qBittorrent settings;
+* **Needs a manual step**, with the step. These are things `apply` never touches: the old `1080p Balanced` profiles and pre-pack formats (`profiles migrate` removes them), an enabled **Usenet Blackhole** or Torrent Blackhole download client, and any profile whose minimum score no release can reach (its titles never download).
+
+**Check now** runs the check at once; **Re-apply** applies the pack with your current choices. Both go through the root helper `/usr/local/sbin/homelab-media-profiles` (one sudoers line each), because the pack needs the apps' API keys and the qBittorrent login. Their logs are `check.log` and `apply.log` in the same folder.
+
+When differences last more than an hour, the **Release profiles drifted** alert fires (Control Hub → Alerts, rule `profile_drift`). The usual cause is another sync tool (Recyclarr, Notifiarr, Profilarr) or a hand edit in an app's settings. With `MEDIA_PROFILES=off` the card says so and nothing counts as drift.
+
+On an install upgraded from before this release, re-run the installer once, so it adds the cron job, the helper and its sudoers lines.
 
 ## Moving from Recyclarr
 
@@ -214,7 +233,7 @@ Work down the list:
 6. **"Larger than maximum allowed" / "smaller than minimum".** See [size limits](#size-limits).
 7. **Nothing found at all.** Indexers: Prowlarr → Indexers → Test All. Minimum seeders 4 hides releases with 0–3 seeders; rare titles may need an indexer on the `Live seeders` profile. If only 720p releases with the second language exist, `1080p Family` takes them.
 8. **Grabbed but stuck at 0%.** A dead torrent. Remove it from the app's queue (Activity → Queue → remove, with **Blocklist** and **Search again** ticked), never directly in qBittorrent, so the app blocklists it and picks the next release.
-9. **Profiles look wrong again.** Something else changed them: `profiles check` lists the differences; look for another sync tool on the server.
+9. **Profiles look wrong again.** Something else changed them: the Release Profiles card (or `profiles check`) lists the differences; look for another sync tool on the server.
 
 ## Seeding and qBittorrent
 

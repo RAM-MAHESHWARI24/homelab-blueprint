@@ -18,6 +18,7 @@ Security & Safety:
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import re
@@ -30,7 +31,27 @@ try:
 except ImportError:  # pragma: no cover - Python 3.8 fallback
     ZoneInfo = None  # type: ignore
 
-REPO_ROOT = Path(os.getenv("HOMELAB_BLUEPRINT_ROOT") or Path(__file__).resolve().parents[2])
+def _repo_root() -> Path:
+    """The blueprint checkout. Installed copies run from /usr/local/sbin, so their own path says
+    nothing: an explicit env value, then the checkout this file sits in, then the install
+    manifest, then the default install folder."""
+    env = (os.getenv("HOMELAB_BLUEPRINT_ROOT") or os.getenv("HOMELAB_INSTALL_DIR") or "").strip()
+    if env:
+        return Path(env)
+    here = Path(__file__).resolve().parents[2]
+    if (here / "apps" / "control-hub").is_dir():
+        return here
+    manifest = Path(os.getenv("HOMELAB_STATE_DIR", "/var/lib/homelab")) / "installed.json"
+    try:
+        value = str(json.loads(manifest.read_text(encoding="utf-8")).get("install_dir") or "").strip()
+        if value:
+            return Path(value)
+    except (OSError, ValueError, AttributeError):
+        pass
+    return Path("/opt/homelab-blueprint")
+
+
+REPO_ROOT = _repo_root()
 HUB_ROOT = REPO_ROOT / "apps" / "control-hub"
 if str(HUB_ROOT) not in sys.path:
     sys.path.insert(0, str(HUB_ROOT))
@@ -56,7 +77,14 @@ EDITABLE_LABELS: Dict[str, str] = {
     "radarr_api_key": "Radarr API Key",
     "sonarr_api_key": "Sonarr API Key",
     "prowlarr_api_key": "Prowlarr API Key",
+    # Release preferences (Setup Wizard step; the Control Hub's Release profiles card edits them)
+    "media_second_language": "Second Audio Language",
+    "media_default_profile": "Default Release Profile",
+    "media_codecs": "Codecs the Players Decode",
+    "media_seeding": "Seeding",
+    "media_stuck_downloads": "Stuck Downloads (Download Doctor)",
 }
+MEDIA_KEYS = ("media_second_language", "media_default_profile", "media_codecs", "media_seeding", "media_stuck_downloads")
 
 SECRET_KEYS = {
     "qbittorrent_pass",
@@ -97,14 +125,83 @@ def _load_config() -> Dict[str, Any]:
         return {}
 
 
+def _release_prefs():
+    """setup/installer/release_prefs.py (standard library), loaded by path: the wizard's own
+    validation for the media_* keys, without importing the installer package."""
+    path = REPO_ROOT / "setup" / "installer" / "release_prefs.py"
+    spec = importlib.util.spec_from_file_location("homelab_release_prefs", str(path))
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load {path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _read_env_file(path: Path) -> Dict[str, str]:
+    out: Dict[str, str] = {}
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return out
+    for line in text.splitlines():
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            k, v = line.split("=", 1)
+            out[k.strip()] = v.strip().strip("'\"")
+    return out
+
+
+def with_release_prefs(config: Dict[str, Any]) -> Dict[str, Any]:
+    """Fills media_* keys missing from config.json with the values in the current
+    mediaserver.env. An install upgraded from before the Release preferences step has them
+    only in the env file, and re-rendering it from config.json would otherwise reset them to
+    the defaults (dropping the second language, or switching an opted-out pack on)."""
+    try:
+        rp = _release_prefs()
+    except (ImportError, OSError, SyntaxError):
+        return config
+    keys = list(rp.ENV_KEYS) + list(rp.EXTRA_ENV_KEYS)
+    env_file = CONFIG_JSON.parent / "mediaserver.env"
+    if all(k in config for k in keys) or not env_file.is_file():
+        return config
+    out = dict(config)
+    for key, value in rp.from_env(_read_env_file(env_file)).items():
+        out.setdefault(key, value)
+    return out
+
+
+def _validate_media(current: Dict[str, Any], media_in: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[str, Any], List[str]]:
+    """Returns (normalized media_* values, the values they replace, errors)."""
+    try:
+        rp = _release_prefs()
+    except (ImportError, OSError, SyntaxError) as exc:
+        return {}, {}, [f"Release preferences cannot be checked ({exc})."]
+    base = with_release_prefs(current)
+    combined = {k: base[k] for k in list(rp.ENV_KEYS) + list(rp.EXTRA_ENV_KEYS) if k in base}
+    combined.update(media_in)
+    prefs, errors = rp.normalize_release_prefs(combined, REPO_ROOT)
+    return prefs, {k: base.get(k, rp.DEFAULTS.get(k, "")) for k in MEDIA_KEYS}, errors
+
+
 def validate_and_merge(current: Dict[str, Any], incoming: Dict[str, Any]) -> Tuple[Dict[str, Any], List[Dict[str, Any]], List[str]]:
     """Validates allow-listed updates and builds a redacted diff list."""
     merged = dict(current)
     changes: List[Dict[str, Any]] = []
     errors: List[str] = []
 
+    media_in = {k: incoming[k] for k in MEDIA_KEYS if k in incoming}
+    if media_in:
+        # Checked together: the Family profile needs a second language, and so on.
+        prefs, old, media_errors = _validate_media(current, media_in)
+        errors.extend(media_errors)
+        if not media_errors:
+            for key in MEDIA_KEYS:
+                if key in media_in and old.get(key) != prefs[key]:
+                    merged[key] = prefs[key]
+                    changes.append({"field": key, "label": EDITABLE_LABELS[key], "old": old.get(key), "new": prefs[key]})
+
     for key, raw_val in incoming.items():
-        if key not in EDITABLE_LABELS:
+        if key not in EDITABLE_LABELS or key in MEDIA_KEYS:
             continue
         if key in SECRET_KEYS:
             val_str = str(raw_val or "").strip()
@@ -215,6 +312,7 @@ def cmd_apply(payload: Dict[str, Any]) -> Dict[str, Any]:
     if errors:
         return {"ok": False, "valid": False, "changes": changes, "errors": errors, "error": errors[0]}
 
+    merged = with_release_prefs(merged)
     _atomic_write_private(BACKUP_JSON, json.dumps(current, indent=2) + "\n", mode=0o600)
     _atomic_write_private(CONFIG_JSON, json.dumps(merged, indent=2) + "\n", mode=0o600)
 
@@ -241,6 +339,7 @@ def cmd_undo() -> Dict[str, Any]:
         return {"ok": False, "error": f"Could not read undo snapshot: {exc}"}
 
     current = _load_config()
+    prev = with_release_prefs(prev)
     _atomic_write_private(CONFIG_JSON, json.dumps(prev, indent=2) + "\n", mode=0o600)
     if current:
         _atomic_write_private(BACKUP_JSON, json.dumps(current, indent=2) + "\n", mode=0o600)

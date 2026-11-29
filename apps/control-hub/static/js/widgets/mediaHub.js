@@ -10,6 +10,7 @@ import { state } from "../state.js";
 import { ENDPOINTS } from "../config.js";
 import { escapeHtml } from "../shared/formatters.js";
 import { showToast } from "../shared/toast.js";
+import { familySwitch, familySwitchLabel, familySwitchTarget } from "./releaseProfiles.js";
 
 const mediaHubPanel = $("media-hub-panel");
 const mediaHubSummary = $("media-hub-summary");
@@ -199,8 +200,19 @@ function renderTabContent() {
   const recentHtml = recent.length
     ? recent.map((it) => `<span class="well toolbar-stat font-mono">${escapeHtml(it.name)}${it.year ? ` (${escapeHtml(it.year)})` : ""}</span>`).join("")
     : `<span class="text-muted">${jf.configured ? "No recent items returned." : "JELLYFIN_API_KEY not configured."}</span>`;
+  const seenTitles = new Set();
   const wantedHtml = wanted.length
-    ? wanted.map((it) => `<span class="well toolbar-stat font-mono">${escapeHtml(it.title)}</span>`).join("")
+    ? wanted.map((it) => {
+      // One "Move to 1080p Family/Compact" switch per title (a series lists several episodes).
+      const target = it.title_id != null ? familySwitchTarget(it.profile) : null;
+      const key = `${it.title_kind}:${it.title_id}`;
+      const showSwitch = target && !seenTitles.has(key);
+      if (showSwitch) seenTitles.add(key);
+      const btn = showSwitch
+        ? ` <button type="button" class="btn-ghost btn-micro" data-wanted-kind="${escapeHtml(it.title_kind)}" data-wanted-id="${escapeHtml(it.title_id)}" data-wanted-to="${target}" data-wanted-title="${escapeHtml(it.title)}">${escapeHtml(familySwitchLabel(target))}</button>`
+        : "";
+      return `<span class="well toolbar-stat font-mono">${escapeHtml(it.title)}${btn}</span>`;
+    }).join("")
     : `<span class="text-muted">${lib.wanted_configured ? "No missing/wanted items." : "Set RADARR_API_KEY / SONARR_API_KEY to track wanted items."}</span>`;
   mediaHubBody.innerHTML = `
     <div class="panel"><h3>Recently Added (Jellyfin)</h3><div class="tv-crud-actions">${recentHtml}</div></div>
@@ -249,6 +261,16 @@ export async function fetchMediaHub() {
 
 export function setupMediaHub() {
   if (!mediaHubPanel) return;
+  if (mediaHubBody) {
+    // "Move to 1080p Family/Compact" on a wanted title (media pipeline plan 9.3).
+    mediaHubBody.addEventListener("click", async (e) => {
+      const btn = e.target.closest("button[data-wanted-id]");
+      if (!btn) return;
+      const moved = await familySwitch({ kind: btn.dataset.wantedKind, id: Number(btn.dataset.wantedId), title: btn.dataset.wantedTitle },
+        btn.dataset.wantedTo, btn);
+      if (moved) await fetchMediaHub();
+    });
+  }
   mediaHubPanel.querySelectorAll(".media-hub-tab").forEach((tab) => {
     tab.addEventListener("click", () => {
       activeTab = tab.dataset.tab || "indexers";

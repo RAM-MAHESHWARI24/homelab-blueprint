@@ -902,6 +902,17 @@ class PackRunner:
                 actions.append(Action(app, f"recycle bin {mm['if_empty']}",
                                       ["upgrades and deletions go to the recycle bin (same filesystem, instant move)"],
                                       run=lambda a=arr, p=payload: self._set_recycle_bin(a, p), required=False))
+        redownload = cfg.get("config/downloadclient")
+        if redownload:
+            cur = self._get_obj(arr, "config/downloadclient")
+            if cur is not None:
+                # Only fields this app version has; the Download Doctor's replacements need both on.
+                want = {k: v["set"] for k, v in redownload.items() if k in cur}
+                diffs = [f"{k}: {cur.get(k)} -> {v}" for k, v in want.items() if cur.get(k) != v]
+                if diffs:
+                    payload = dict(cur, **want)
+                    actions.append(Action(app, "Redownload Failed on (replacements search again)", diffs,
+                                          run=lambda a=arr, p=payload: self._ok(*a.put("config/downloadclient", p)), required=False))
         delay = cfg.get("delayprofile")
         if delay:
             profiles = self._get_list(arr, "delayprofile") or []
@@ -1008,6 +1019,47 @@ class PackRunner:
                                   run=lambda m=missing: (q.ensure_categories(m), "created"), required=False))
         return actions
 
+    # ----------------------------------------------------------- findings
+    def findings(self) -> List[Dict[str, str]]:
+        """Drift that `apply` does not fix: each needs one manual step, named in `hint`.
+        Old profiles and formats (`profiles migrate` removes them), blackhole download clients,
+        and profiles whose minimum score no release can reach."""
+        legacy = self.pack["meta"]["legacy"]
+        migrate = "Run `wire_arr.py profiles migrate` (it moves the titles to 1080p Compact first)."
+        out: List[Dict[str, str]] = []
+
+        def add(app: str, kind: str, message: str, hint: str) -> None:
+            out.append({"app": app, "kind": kind, "message": message, "hint": hint})
+
+        for app, arr in self.arrs.items():
+            label = app.capitalize()
+            profiles = self._get_list(arr, "qualityprofile") or []
+            formats = self._get_list(arr, "customformat") or []
+            for p in profiles:
+                if p.get("name") in legacy["profiles"]:
+                    add(app, "legacy_profile", f"Old profile {p['name']} still exists", migrate)
+                    continue
+                best = sum(max(0, int(fi.get("score") or 0)) for fi in p.get("formatItems") or [])
+                minimum = int(p.get("minFormatScore") or 0)
+                if minimum > best:
+                    add(app, "unreachable", f"Profile {p.get('name')}: minimum score {minimum} can never be reached "
+                        f"(best possible {best}), so its titles never download",
+                        f"Move its titles to a pack profile, or lower its minimum score in {label} → Settings → Profiles.")
+            for f in formats:
+                if f.get("name") in legacy["custom_formats"]:
+                    add(app, "legacy_format", f"Old custom format {f['name']} still exists", migrate)
+            st, release_profiles = arr.get("releaseprofile")
+            for rp in (release_profiles if st == 200 and isinstance(release_profiles, list) else []):
+                if rp.get("name") in (legacy.get("release_profiles") or []):
+                    add(app, "legacy_release_profile", f"Interim release profile {rp['name']} still exists", migrate)
+            st, clients = arr.get("downloadclient")
+            for c in (clients if st == 200 and isinstance(clients, list) else []):
+                if str(c.get("implementation") or "").endswith("Blackhole") and c.get("enable"):
+                    add(app, "blackhole", f"Download client {c.get('name')} ({c.get('implementation')}) is enabled",
+                        f"Remove it in {label} → Settings → Download Clients: the pipeline has no usenet "
+                        "indexers, and a blackhole folder inside the media tree only collects junk.")
+        return out
+
     # ------------------------------------------------------------ migrate
     def legacy_plan(self) -> List[Action]:
         legacy = self.pack["meta"]["legacy"]
@@ -1084,6 +1136,73 @@ def _pack_clients(args, settings: Dict[str, Any]) -> Tuple[Dict[str, "Arr"], Opt
     return arrs, prowlarr, qbit
 
 
+PROFILES_STATUS_SCHEMA = 1
+
+
+def _iso(ts: float) -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ts))
+
+
+def build_profiles_status(prev: Dict[str, Any], *, action: str, pack: Dict[str, Any], summary: Dict[str, Any],
+                          changes: List[Dict[str, Any]], findings: List[Dict[str, str]], notes: List[str],
+                          errors: List[str], applied: Optional[Dict[str, Any]] = None, now: Optional[float] = None) -> Dict[str, Any]:
+    """The status file the Control Hub reads (no secrets). `drift_since` is when drift was first
+    seen, so the hub alerts only after it has lasted an hour; a check that could not reach the
+    apps keeps the previous value rather than claiming the pack is in sync."""
+    now = time.time() if now is None else now
+    stamp = _iso(now)
+    drifting = bool(changes or findings)
+    if errors and not drifting:
+        drift_since = prev.get("drift_since")
+    elif drifting:
+        drift_since = prev.get("drift_since") or stamp
+    else:
+        drift_since = None
+    status = {
+        "schema": PROFILES_STATUS_SCHEMA,
+        "pack_version": pack["meta"].get("pack_version"),
+        "action": action,
+        "checked_at": stamp,
+        "check_ok": not errors,
+        "in_sync": not errors and not drifting,
+        "drift_since": drift_since,
+        "settings": summary,
+        "choices": {
+            "languages": pp.language_names(pack),
+            "default_profiles": dict(pack["meta"]["profile_slugs"]),
+            "codecs": list(pp.CODECS),
+            "seeding": list(pp.SEEDING_CHOICES),
+            "stuck_downloads": ["replace", "off"],
+        },
+        "changes": changes[:100],
+        "findings": findings[:50],
+        "notes": notes[:50],
+        "errors": errors[:20],
+        "last_apply": prev.get("last_apply"),
+    }
+    if applied is not None:
+        status["last_apply"] = dict(applied, at=stamp)
+    return status
+
+
+def write_profiles_status(path: str, status: Dict[str, Any]) -> None:
+    """Atomic write, 0644: the hub's service user reads it."""
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(target.name + ".tmp")
+    tmp.write_text(json.dumps(status, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, target)
+
+
+def _read_status(path: str) -> Dict[str, Any]:
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
 def cmd_profiles(args) -> int:
     try:
         pack = pp.load_pack(Path(args.pack_dir) if args.pack_dir else pp.PACK_DIR)
@@ -1091,25 +1210,47 @@ def cmd_profiles(args) -> int:
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    summary = {k: settings[k] for k in ("enabled", "language_name", "default_profile_name", "codecs", "seeding", "public_trackers")}
+    summary = {k: settings[k] for k in ("enabled", "language_name", "default_profile", "default_profile_name",
+                                        "codecs", "seeding", "public_trackers")}
+    if getattr(args, "env_file", ""):
+        summary["stuck_downloads"] = read_env_file(args.env_file).get("MEDIA_STUCK_DOWNLOADS", "replace") or "replace"
     report["settings"] = summary
+    status_file = getattr(args, "status_file", "") or ""
+
+    def save(changes: List[Dict[str, Any]], findings: List[Dict[str, str]], notes: List[str],
+             applied: Optional[Dict[str, Any]] = None) -> None:
+        if not status_file:
+            return
+        status = build_profiles_status(_read_status(status_file), action=args.action, pack=pack, summary=summary,
+                                       changes=changes, findings=findings, notes=notes,
+                                       errors=list(report["errors"]), applied=applied)
+        try:
+            write_profiles_status(status_file, status)
+        except OSError as exc:
+            print(f"warning: could not write {status_file}: {exc}", file=sys.stderr)
+
     if not settings["enabled"] and args.action != "check":
         step("profile pack", True, "switched off (MEDIA_PROFILES=off); nothing changed", required=False)
+        save([], [], [])
         return 0
     for app in ("radarr", "sonarr"):
         if app not in (args.skip or []):
             if not wait_http(f"http://{args.host}:{PORTS[app]}/ping", retries=args.retries):
                 step(f"{app}: reachable", False, f"http://{args.host}:{PORTS[app]}")
     if report["errors"]:
+        save([], [], [])
         return 2
     arrs, prowlarr, qbit = _pack_clients(args, settings)
     if report["errors"]:
+        save([], [], [])
         return 2
     runner = PackRunner(pack, settings, arrs, prowlarr, qbit, data_dir=args.data_dir, puid=args.puid, pgid=args.pgid)
     actions = runner.plan()
     if args.action == "migrate":
         actions += runner.legacy_plan()
+    findings = runner.findings() if args.action == "check" and settings["enabled"] else []
     report["changes"] = [a.as_dict() for a in actions]
+    report["findings"] = findings
     report["notes"] = runner.notes
     report["errors"] += runner.errors
 
@@ -1122,20 +1263,34 @@ def cmd_profiles(args) -> int:
                 print(f"  - {a.app}: {a.what}")
                 for d in a.detail:
                     print(f"      {d}")
+            if findings:
+                print(f"Needs a manual step: {len(findings)}")
+                for f in findings:
+                    print(f"  - {f['app']}: {f['message']}\n      {f['hint']}")
             for n in runner.notes:
                 print(f"  note: {n}")
             for e in runner.errors:
                 print(f"  error: {e}")
-        report["in_sync"] = not actions
+        report["in_sync"] = not actions and not findings
+        if args.action == "check":
+            # Switched off: the pack is not in charge, so nothing counts as drift.
+            save(report["changes"] if settings["enabled"] else [], findings, runner.notes)
         if runner.errors:
             return 2
-        return 0 if (args.action == "migrate" or not actions) else 1
+        return 0 if (args.action == "migrate" or (not actions and not findings)) else 1
 
     if not actions:
         step("profile pack", True, f"already in sync ({settings['language_name'] or 'no second language'})", required=False)
     failed = runner.execute(actions)
     for n in runner.notes:
         print(f"note: {n}")
+    if status_file:
+        # What is left after the apply, so the hub's card shows the result at once.
+        after = PackRunner(pack, settings, arrs, prowlarr, qbit, data_dir=args.data_dir, puid=args.puid, pgid=args.pgid)
+        left = after.plan()
+        report["errors"] += after.errors
+        save([a.as_dict() for a in left], after.findings(), after.notes,
+             applied={"ok": not failed and not runner.errors, "changed": len(actions), "failed": failed})
     return 0 if not failed and not runner.errors else 1
 
 
@@ -1250,6 +1405,7 @@ def main() -> int:
     prof.add_argument("--pack-dir", default="", help=argparse.SUPPRESS)
     prof.add_argument("--retries", type=int, default=20, help="Reachability retries (3s apart)")
     prof.add_argument("--dry-run", action="store_true", help="migrate: print the plan only")
+    prof.add_argument("--status-file", default="", help="check/apply: write a status JSON here for the Control Hub (0644, no secrets)")
     prof.add_argument("--json", action="store_true")
 
     seerr = sub.add_parser("seerr", help="Initialise Seerr and register Radarr/Sonarr with a default profile")

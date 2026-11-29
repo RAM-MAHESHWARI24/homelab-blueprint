@@ -14,11 +14,13 @@ Standard library only.
 
 import argparse
 import copy
+import json
 import re
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
 sys.path.insert(0, str(SCRIPTS))
@@ -543,7 +545,12 @@ class FakeArr:
         self.db["qualityprofile"][1]["formatItems"] = [{"format": 1, "name": "Hindi Audio", "score": 50000},
                                                       {"format": 3, "name": "My Own Format", "score": 25}]
         self.config = {"config/indexer": {"id": 1, "whitelistedHardcodedSubs": "", "allowHardcodedSubs": False},
-                       "config/mediamanagement": {"id": 1, "recycleBin": "", "recycleBinCleanupDays": 7}}
+                       "config/mediamanagement": {"id": 1, "recycleBin": "", "recycleBinCleanupDays": 7},
+                       "config/downloadclient": {"id": 1, "enableCompletedDownloadHandling": True, "autoRedownloadFailed": True,
+                                                 "autoRedownloadFailedFromInteractiveSearch": False}}
+        self.db["downloadclient"] = [{"id": 1, "name": "qBittorrent", "implementation": "QBittorrent", "enable": True},
+                                     {"id": 2, "name": "Usenet Blackhole", "implementation": "UsenetBlackhole",
+                                      "enable": name == "radarr"}]
 
     def get(self, path):
         if path in self.config:
@@ -761,6 +768,151 @@ class TestApplyCheckMigrate(unittest.TestCase):
         r.execute(r.plan())
         self.assertEqual(self.qbit.prefs["max_ratio"], 0)
         self.assertEqual(self.qbit.prefs["max_seeding_time"], 0)
+
+    def test_redownload_failed_switched_on(self):
+        r = self.runner()
+        action = next(a for a in r.plan() if a.app == "radarr" and a.what.startswith("Redownload Failed"))
+        self.assertEqual(action.detail, ["autoRedownloadFailedFromInteractiveSearch: False -> True"])
+        r.execute(r.plan())
+        cfg = self.radarr.config["config/downloadclient"]
+        self.assertTrue(cfg["autoRedownloadFailed"] and cfg["autoRedownloadFailedFromInteractiveSearch"])
+        self.assertTrue(cfg["enableCompletedDownloadHandling"], "other fields are kept")
+
+    def test_redownload_fields_unknown_to_the_app_are_left_out(self):
+        del self.sonarr.config["config/downloadclient"]["autoRedownloadFailedFromInteractiveSearch"]
+        r = self.runner()
+        self.assertFalse(any(a.app == "sonarr" and a.what.startswith("Redownload") for a in r.plan()))
+        self.assertEqual(r.errors, [])
+
+    def test_findings_name_the_manual_steps(self):
+        self.sonarr.db["qualityprofile"].append({"id": 20, "name": "Strict", "minFormatScore": 500,
+                                                 "formatItems": [{"format": 3, "name": "My Own Format", "score": 100},
+                                                                 {"format": 1, "name": "Hindi Audio", "score": -50}]})
+        found = self.runner().findings()
+        kinds = sorted((f["app"], f["kind"]) for f in found)
+        self.assertIn(("radarr", "legacy_profile"), kinds)
+        self.assertIn(("radarr", "legacy_format"), kinds)
+        self.assertIn(("radarr", "legacy_release_profile"), kinds)
+        self.assertIn(("radarr", "blackhole"), kinds)
+        self.assertNotIn(("sonarr", "blackhole"), kinds, "a disabled blackhole client is fine")
+        strict = next(f for f in found if f["kind"] == "unreachable")
+        self.assertEqual(strict["app"], "sonarr")
+        self.assertIn("minimum score 500", strict["message"])
+        self.assertIn("best possible 100", strict["message"])
+        self.assertTrue(all(f["hint"] for f in found))
+
+    def test_findings_after_migrate_leave_only_the_blackhole(self):
+        r = self.runner()
+        r.execute(r.plan() + r.legacy_plan())
+        found = self.runner().findings()
+        self.assertEqual([(f["app"], f["kind"]) for f in found], [("radarr", "blackhole")])
+
+    def test_family_profile_after_apply_is_reachable(self):
+        r = self.runner()
+        r.execute(r.plan())
+        self.assertFalse([f for f in self.runner().findings() if f["kind"] == "unreachable"])
+
+
+class TestProfilesStatus(unittest.TestCase):
+    SUMMARY = {"enabled": True, "language_name": "Hindi", "default_profile": "compact"}
+
+    def build(self, prev, **kw):
+        base = dict(action="check", pack=PACK, summary=self.SUMMARY, changes=[], findings=[], notes=[], errors=[])
+        base.update(kw)
+        return wire_arr.build_profiles_status(prev, **base)
+
+    def test_drift_since_starts_once_and_clears(self):
+        change = [{"app": "radarr", "change": "update profile 1080p Compact", "detail": []}]
+        first = self.build({}, changes=change, now=1000)
+        self.assertFalse(first["in_sync"])
+        self.assertEqual(first["drift_since"], wire_arr._iso(1000))
+        later = self.build(first, changes=change, now=5000)
+        self.assertEqual(later["drift_since"], wire_arr._iso(1000), "drift keeps its first sighting")
+        fixed = self.build(later, now=6000)
+        self.assertTrue(fixed["in_sync"])
+        self.assertIsNone(fixed["drift_since"])
+
+    def test_findings_count_as_drift(self):
+        st = self.build({}, findings=[{"app": "radarr", "kind": "blackhole", "message": "m", "hint": "h"}], now=10)
+        self.assertFalse(st["in_sync"])
+        self.assertTrue(st["drift_since"])
+
+    def test_unreachable_apps_keep_the_previous_state(self):
+        drifting = self.build({}, changes=[{"app": "radarr", "change": "x", "detail": []}], now=10)
+        st = self.build(drifting, errors=["radarr: reachable: http://127.0.0.1:7878"], now=20)
+        self.assertFalse(st["check_ok"])
+        self.assertFalse(st["in_sync"])
+        self.assertEqual(st["drift_since"], drifting["drift_since"])
+
+    def test_apply_is_recorded_and_kept_by_later_checks(self):
+        applied = self.build({}, action="apply", applied={"ok": True, "changed": 3, "failed": 0}, now=100)
+        self.assertEqual(applied["last_apply"], {"ok": True, "changed": 3, "failed": 0, "at": wire_arr._iso(100)})
+        checked = self.build(applied, now=200)
+        self.assertEqual(checked["last_apply"], applied["last_apply"])
+
+    def test_choices_and_file_mode(self):
+        st = self.build({}, now=1)
+        self.assertIn("Hindi", st["choices"]["languages"])
+        self.assertEqual(st["choices"]["default_profiles"], {"compact": COMPACT, "family": FAMILY})
+        self.assertEqual(st["pack_version"], PACK["meta"]["pack_version"])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "sub" / "status.json"
+            wire_arr.write_profiles_status(str(path), st)
+            self.assertEqual(wire_arr._read_status(str(path))["checked_at"], st["checked_at"])
+            self.assertFalse((path.parent / "status.json.tmp").exists())
+            if sys.platform != "win32":
+                self.assertEqual(path.stat().st_mode & 0o777, 0o644)
+
+
+class TestCmdProfilesStatusFile(unittest.TestCase):
+    """`profiles check|apply --status-file` against the fake apps: what the cron job and the
+    Control Hub's Re-apply button write."""
+
+    def setUp(self):
+        wire_arr.report.clear()
+        wire_arr.report.update({"steps": [], "errors": [], "warnings": []})
+        self.tmp = tempfile.TemporaryDirectory()
+        self.status = Path(self.tmp.name) / "media-profiles" / "status.json"
+        env = Path(self.tmp.name) / "mediaserver.env"
+        env.write_text("MEDIA_PROFILES=on\nMEDIA_SECOND_LANGUAGE=Hindi\nMEDIA_STUCK_DOWNLOADS=off\n"
+                       "QBITTORRENT_PASS=x\n", encoding="utf-8")
+        self.apps = ({"radarr": FakeArr("radarr"), "sonarr": FakeArr("sonarr")}, FakeProwlarr(), FakeQBit())
+        self.env = str(env)
+        for p in (mock.patch.object(wire_arr, "wait_http", return_value=True),
+                  mock.patch.object(wire_arr, "_pack_clients", return_value=self.apps)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_cmd(self, action):
+        args = argparse.Namespace(action=action, config_dir=self.tmp.name, host="127.0.0.1", env_file=self.env,
+                                  language=None, default_profile=None, codecs=None, seeding=None, no_public_trackers=False,
+                                  qbit_user="", qbit_pass="", data_dir="", puid=1000, pgid=1000, skip=None, pack_dir="",
+                                  retries=1, dry_run=False, status_file=str(self.status), json=True)
+        with mock.patch("builtins.print"):
+            return wire_arr.cmd_profiles(args)
+
+    def test_check_then_apply(self):
+        self.assertEqual(self.run_cmd("check"), 1)
+        st = json.loads(self.status.read_text(encoding="utf-8"))
+        self.assertFalse(st["in_sync"])
+        self.assertTrue(st["changes"])
+        self.assertIn("blackhole", {f["kind"] for f in st["findings"]})
+        self.assertEqual(st["settings"]["stuck_downloads"], "off")
+        self.assertTrue(st["drift_since"])
+        self.assertIsNone(st["last_apply"])
+        radarr = self.apps[0]["radarr"]
+        self.assertFalse([c for c in radarr.calls if c[0] != "GET"], "check never writes to the apps")
+
+        self.assertEqual(self.run_cmd("apply"), 0, wire_arr.report["errors"])
+        st = json.loads(self.status.read_text(encoding="utf-8"))
+        self.assertEqual(st["changes"], [], "nothing left for Re-apply")
+        self.assertTrue(st["last_apply"]["ok"])
+        self.assertGreater(st["last_apply"]["changed"], 0)
+        self.assertFalse(st["in_sync"], "the legacy profile and the blackhole client still need a manual step")
+        self.assertTrue(all(f["hint"] for f in st["findings"]))
 
 
 class TestSettingsResolution(unittest.TestCase):

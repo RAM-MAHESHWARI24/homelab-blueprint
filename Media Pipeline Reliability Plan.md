@@ -63,7 +63,7 @@ Update this table when a phase lands.
 | 0 | Manual fixes on the live server ([section 11](#11-rollout-plan)) | Done 2026-11-28 (steps 1–9, 11–12 applied by an agent with approval; see the [Phase 0 record](#phase-0-record-applied-2026-11-28)). The owner still does steps 10 and 11 on the TVs (Nova). 2-hour check pending | `docs/phase0-live-fixes` |
 | 1 | Profile pack replacing Recyclarr, plus the Setup Wizard step | Done 2026-11-28: merged with revision 4 and the untagged-language fix, deployed and migrated on the live server by an agent with the owner's approval (live record in the [notes](#phase-1-implementation-notes)) | `feat/mediaserver-profile-pack`, [PR #89](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/89) |
 | 2 | Download Doctor: stuck downloads, compact replacement, sweeps | Split in two. Done 2026-11-29. **2a** (stuck downloads, daily sweep, monthly prune) and **2b** (compact replacement and space report; Appendix K items 4 and 5 confirmed live) are merged and deployed. Watch-only on the live server until 2026-12-05; the gate's first real compact replacement (*Succession* S01) follows | `feat/download-doctor`, [PR #93](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/93); `feat/compact-replacement`, [PR #94](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/94) |
-| 3 | Control Hub (six PRs) | In progress. PR 1 (media keys, deletes through the apps, download names and health; section 9.1, D3, D4, D6) and PR 2 (unified queue and Doctor card, section 9.2): merged and deployed 2026-11-29 ([notes](#phase-3-implementation-notes)). Next: PR 3, the release profiles card, drift checks, the per-title Family switch and the alert rules (sections 9.3 and 9.8) | [PR #95](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/95), [PR #96](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/96) |
+| 3 | Control Hub (six PRs) | In progress. PR 1 (media keys, deletes through the apps, download names and health; section 9.1, D3, D4, D6) and PR 2 (unified queue and Doctor card, section 9.2): merged and deployed 2026-11-29 ([notes](#phase-3-implementation-notes)). PR 3 (release profiles card, drift checks, the per-title Family switch and the alert rules; sections 9.3 and 9.8): built 2026-11-29, in review, not deployed. Next: PR 4, now playing and the Sleep Guard open-file check (section 9.5, D5) | [PR #95](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/95), [PR #96](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/96), `feat/hub-profiles-alerts` |
 | 4 | Housekeeping | Not started | — |
 
 ### What to read for each phase
@@ -305,7 +305,22 @@ What changed from the plan while implementing Phase 1, and what was found. Secti
 
 ### Phase 3 implementation notes
 
-What was built is recorded under [section 9.1](#91-switch-on-whats-already-built-quick-win) (PR 1, [#95](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/95)) and [section 9.2](#92-unified-queue-with-the-download-doctor) (PR 2, [#96](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/96)).
+What was built is recorded under [section 9.1](#91-switch-on-whats-already-built-quick-win) (PR 1, [#95](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/95)), [section 9.2](#92-unified-queue-with-the-download-doctor) (PR 2, [#96](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/96)), and sections [9.3](#93-release-profiles-card) and [9.8](#98-new-alert-rules) (PR 3, `feat/hub-profiles-alerts`).
+
+**PR 3 deploy steps (needs the owner's approval).** After the merge and the usual pull to `develop`:
+1. Re-run the installer, or do the following by hand: install `system/helpers/homelab-media-profiles` to `/usr/local/sbin` (0755), re-render the sudoers drop-in (two new lines, `visudo -c`), create `/var/lib/homelab/media-profiles` (0755) and render `apps/mediaserver/host/cron/mediaserver-profiles` to `/etc/cron.d/`. Also re-copy `homelab-config-apply`: the installed copy is broken (it crashes with `No module named 'core'`).
+2. Run `sudo homelab-media-profiles check` once and restart `control-hub.service`.
+3. Expected first result on the live server: in sync for settings, with one manual step per app. The Usenet Blackhole client is still enabled in Radarr and Sonarr (D11, a Phase 4 item), so the `profile_drift` alert fires after an hour until it is removed.
+
+**Read-only checks against the live server (2026-11-29).** All the API fields PR 3 relies on are there:
+- `config/downloadclient` has `autoRedownloadFailed` and `autoRedownloadFailedFromInteractiveSearch`, both already on;
+- `history/since` accepts numeric event types (Radarr: 53 grabs and 33 imports in 30 days; Sonarr: 30 and 27);
+- import records carry `languages`, custom-format names and `movie/series.originalLanguage`, and grab records carry `data.indexer` and the download ID;
+- Sonarr's wanted list includes `series.qualityProfileId` with `includeSeries=true`;
+- Seerr's Radarr server has id `0`;
+- Prowlarr's `indexerstatus` is empty, so no indexer is failing.
+
+All 103 titles were on `1080p Compact`, and none on Family. The live `config.json` had no `media_*` keys, which is why `homelab-config-apply` now copies them from `mediaserver.env` first.
 
 **Live deploy (2026-11-29, by an agent with the owner's approval).** Merged in order #94, #95, #96, each with green CI. Then on the server:
 1. Backup of the Doctor's cron file, a listing of `/etc/homelab` and the Doctor's state folder, and the previous checkout commit, in a `0700` folder in the server user's home.
@@ -1090,6 +1105,18 @@ Also show a **"Recently replaced"** list with the outcome: did the replacement i
 
 These checks would have caught RC1, RC3, the unreachable profiles and the dead Ozlem block.
 
+- **Implemented (Phase 3, third PR):**
+  - **Status file.** `wire_arr.py profiles check|apply --status-file` writes `/var/lib/homelab/media-profiles/status.json` (0644, no secrets). It holds the pack version, the choices and their allowed values, `changes` (what `apply` would change), `findings` (manual steps, each with a `hint`), `drift_since` and `last_apply`. A check that cannot reach the apps keeps the previous drift state. A cron job (`mediaserver-profiles`, every 30 minutes, read-only) keeps the file fresh.
+  - **What drift covers.** The existing plan already covered the quality order, scores, the Radarr profile language, the whitelist, Prowlarr Full Sync and seeders, the recycle bin, the delay profile and qBittorrent. Redownload Failed (both options) is now part of the pack. The new findings are:
+    - legacy profiles, formats and the interim release profile (`profiles migrate` removes them);
+    - enabled blackhole download clients;
+    - any profile whose minimum score exceeds the sum of its positive scores.
+
+    Unused default profiles ("Any", "SD", ...) are not flagged.
+  - **Check now / Re-apply.** These use a root helper, `homelab-media-profiles check|apply`, allowed by exactly two sudoers lines. It takes the cron job's lock, writes `running.json` while it runs, and reads every path from `config.json` and the install manifest.
+  - **Wizard choices.** `PUT /api/media/profiles/preferences` saves through `homelab-config-apply`, which now validates the `media_*` keys with `setup/installer/release_prefs.py`, and then re-applies. A new default profile also becomes Seerr's default (its Radarr/Sonarr server settings).
+  - **Family switch.** The switch appears on the queue rows (which now carry `title_kind`, `title_id`), on the wanted list (`title_id`, `profile`) and in the card's library search (`GET /api/media/titles`). It uses the apps' editor API with the hub's keys, then `MoviesSearch` / `SeriesSearch`.
+
 ### 9.4 Library insights and indexer scoreboard
 
 - **Dual-audio coverage.** The percentage of English films with `hin` + `eng` tracks, and the "upgrade candidates" list.
@@ -1135,6 +1162,15 @@ These checks would have caught RC1, RC3, the unreachable profiles and the dead O
 | `library_language_mismatch` | info | New import with neither the original language nor Hindi |
 | `library_tv_incompatible` | info | New import in AV1 or Dolby Vision without fallback (if allowed) |
 | `disk_forecast` | warning | Projected full within 30 days |
+
+- **Implemented (Phase 3, third PR):**
+  - All seven rules are in `core/alerts.py` as pure collectors and are wired in `widgets/alerts.py`.
+  - **Download Doctor rules** come from the Doctor's `needs_attention` and `breaker`.
+  - **`profile_drift`** reads `drift_since` from the status file, so the hour survives hub restarts.
+  - **`indexer_degraded`** joins 30 days of grabs with imports by download ID, deduplicated so a season pack counts once. Downloads still queued are skipped, at least 5 finished grabs are needed, and it adds Prowlarr's `indexerstatus`. The data is cached for 30 minutes.
+  - **The import rules** keep a per-app marker of the last history id, so nothing old is replayed. They send one event per download and skip imports whose language is unknown.
+  - **`disk_forecast`** uses the hub's storage forecast and needs at least 3 days of history.
+  - `indexer_degraded` (percent) and `disk_forecast` (days) can be tuned in the Alerts dialog.
 
 New endpoints, to document in `apps/control-hub/docs/openapi.yaml`:
 - `GET /api/media/queue`
