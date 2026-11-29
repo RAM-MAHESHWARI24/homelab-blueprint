@@ -45,7 +45,7 @@ function renderHomeAssistant(ha) {
     <div class="kv-row"><span>Pool Usage Sensor:</span><strong class="font-mono">${sensors.disk_pool_pct ?? "--"}%</strong></div>
     <div class="kv-row"><span>Backup State:</span><strong class="font-mono">${escapeHtml(String(sensors.backup_state || "unknown"))}</strong></div>
     <div class="kv-row"><span>Sleep Skip Active:</span><strong class="font-mono">${sensors.sleep_skip_tonight ? "Yes" : "No"}</strong></div>
-    <pre class="modal-log-viewer font-mono ha-yaml-pre" id="integrations-ha-yaml">${escapeHtml(yamlText)}</pre>
+    <pre class="modal-log-viewer font-mono ha-yaml-pre" id="integrations-ha-yaml" tabindex="0" role="region" aria-label="Home Assistant configuration example">${escapeHtml(yamlText)}</pre>
     <div class="troubleshoot-item-actions">
       <button type="button" class="btn-secondary" id="btn-copy-ha-yaml">Copy Home Assistant YAML</button>
     </div>
