@@ -211,6 +211,7 @@ def build_queue(status: Dict[str, Any], overrides: Dict[str, Any], torrents: Lis
             "doctor": doctor.get(did), "doctor_note": _doctor_note(doctor.get(did), status.get("mode")),
             "protected": did in protect, "extended_until": extend.get(did),
             "app_port": ports.get(app), "app_path": f"/{'movie' if app == 'radarr' else 'series'}/{slug}" if slug else None,
+            "title_kind": "movie" if app == "radarr" else "series", "title_id": media.get("id"),
         })
     return sorted(rows, key=lambda r: (r["doctor"] is None, str(r["title"]).lower()))
 

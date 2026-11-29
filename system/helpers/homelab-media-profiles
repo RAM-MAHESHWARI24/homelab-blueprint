@@ -1,0 +1,146 @@
+#!/usr/bin/env python3
+"""
+homelab-media-profiles: check or re-apply the release profile pack for the Control Hub.
+
+Installed to /usr/local/sbin by the blueprint installer and run as root through one sudoers
+entry, because the pack needs the apps' API keys and the qBittorrent login, which only root
+can read. The Control Hub (an unprivileged service) uses it for "Check now" and "Re-apply" on
+its Release profiles card.
+
+    homelab-media-profiles check    compare the apps with the pack, read-only (the 30-minute cron job does the same)
+    homelab-media-profiles apply    apply the pack with the choices in mediaserver.env, then record what is left
+
+Both run `apps/mediaserver/scripts/wire_arr.py profiles <action> --status-file ...` under the
+cron job's lock, so two runs never overlap. While one runs, running.json in the state folder
+says which (the card shows "Applying..."). The action is the only argument; every path comes
+from the install (config.json, the install manifest). Output is one JSON line; the full log is
+check.log or apply.log in the state folder.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any, Dict, List
+
+ETC_DIR = Path(os.environ.get("HOMELAB_ETC_DIR", "/etc/homelab"))
+STATE_ROOT = Path(os.environ.get("HOMELAB_STATE_DIR", "/var/lib/homelab"))
+APPDATA_DIR = Path(os.environ.get("HOMELAB_APPDATA_DIR", "/srv/homelab/appdata"))
+STATE_DIR = Path(os.environ.get("MEDIA_PROFILES_STATE_DIR", str(STATE_ROOT / "media-profiles")))
+PYTHON = os.environ.get("MEDIA_PROFILES_PYTHON", "/usr/bin/python3")
+ACTIONS = ("check", "apply")
+LOCK_WAIT = 300          # seconds: a running check finishes well inside this
+TIMEOUT = {"check": 600, "apply": 1200}
+
+
+def repo_root() -> Path:
+    """The blueprint checkout: an explicit env value, the checkout this file sits in (tests and
+    manual runs), the install manifest, then the default install folder."""
+    env = (os.environ.get("HOMELAB_BLUEPRINT_ROOT") or os.environ.get("HOMELAB_INSTALL_DIR") or "").strip()
+    if env:
+        return Path(env)
+    here = Path(__file__).resolve().parents[2]
+    if (here / "apps" / "mediaserver").is_dir():
+        return here
+    try:
+        value = str(json.loads((STATE_ROOT / "installed.json").read_text(encoding="utf-8")).get("install_dir") or "").strip()
+        if value:
+            return Path(value)
+    except (OSError, ValueError, AttributeError):
+        pass
+    return Path("/opt/homelab-blueprint")
+
+
+def load_config() -> Dict[str, Any]:
+    try:
+        data = json.loads((ETC_DIR / "config.json").read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def build_command(action: str, config: Dict[str, Any], root: Path) -> List[str]:
+    """The wire_arr.py command line, with the same paths the installer and the cron job use."""
+    config_dir = str(config.get("config_dir") or "").strip()
+    if not config_dir or config_dir in ("./config", "config"):
+        config_dir = str(APPDATA_DIR / "mediaserver")
+    cmd = [PYTHON, str(root / "apps" / "mediaserver" / "scripts" / "wire_arr.py"), "profiles", action,
+           "--host", "127.0.0.1", "--config-dir", config_dir, "--env-file", str(ETC_DIR / "mediaserver.env"),
+           "--status-file", str(STATE_DIR / "status.json"), "--retries", "3"]
+    if action == "apply":
+        cmd += ["--data-dir", str(config.get("hdd_data") or "/mnt/hdd/data"),
+                "--puid", str(int(config.get("puid") or 1000)), "--pgid", str(int(config.get("pgid") or 1000))]
+    return cmd
+
+
+def read_status() -> Dict[str, Any]:
+    try:
+        data = json.loads((STATE_DIR / "status.json").read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _write_running(action: str) -> None:
+    path = STATE_DIR / "running.json"
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps({"action": action, "started_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                               "pid": os.getpid()}) + "\n", encoding="utf-8")
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, path)
+
+
+def run(action: str) -> Dict[str, Any]:
+    import fcntl  # Linux only; imported here so the module loads anywhere for tests
+
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    os.chmod(STATE_DIR, 0o755)  # status.json is read by the Control Hub; it holds no secrets
+    root = repo_root()
+    cmd = build_command(action, load_config(), root)
+    if not Path(cmd[1]).is_file():
+        return {"ok": False, "action": action, "error": f"{cmd[1]} not found"}
+    with open(STATE_DIR / ".lock", "a+", encoding="utf-8") as lock:
+        deadline = time.monotonic() + LOCK_WAIT
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() > deadline:
+                    return {"ok": False, "action": action, "error": "another check or apply is still running"}
+                time.sleep(2)
+        _write_running(action)
+        try:
+            with open(STATE_DIR / f"{action}.log", "w", encoding="utf-8") as log:
+                try:
+                    proc = subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT, cwd=str(Path(cmd[1]).parent),
+                                          timeout=TIMEOUT[action], check=False)
+                    rc = proc.returncode
+                except subprocess.TimeoutExpired:
+                    rc = 124
+        finally:
+            try:
+                (STATE_DIR / "running.json").unlink()
+            except OSError:
+                pass
+    status = read_status()
+    return {"ok": rc in (0, 1) if action == "check" else rc == 0, "action": action, "rc": rc,
+            "in_sync": status.get("in_sync"), "changes": len(status.get("changes") or []),
+            "findings": len(status.get("findings") or []), "log": str(STATE_DIR / f"{action}.log")}
+
+
+def main(argv: List[str]) -> int:
+    if len(argv) != 2 or argv[1] not in ACTIONS:
+        print(json.dumps({"ok": False, "error": "usage: homelab-media-profiles {check|apply}"}))
+        return 2
+    result = run(argv[1])
+    print(json.dumps(result))
+    return 0 if result.get("ok") else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

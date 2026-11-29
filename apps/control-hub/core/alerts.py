@@ -29,7 +29,7 @@ import subprocess
 import threading
 import time
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from email.message import EmailMessage
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
@@ -63,6 +63,14 @@ DEFAULT_CONFIG: Dict = {
         "tv_update_failed": {"enabled": True},
         "signin_failures": {"enabled": True},
         "app_updates": {"enabled": True},
+        # Media pipeline (plan section 9.8)
+        "download_needs_attention": {"enabled": True},
+        "download_doctor_paused": {"enabled": True},
+        "profile_drift": {"enabled": True},
+        "indexer_degraded": {"enabled": True, "percent": 30},
+        "library_language_mismatch": {"enabled": True},
+        "library_tv_incompatible": {"enabled": True},
+        "disk_forecast": {"enabled": True, "days": 30},
     },
     "quiet_hours": {"enabled": True, "start": "23:00", "end": "07:00"},
     "daily_summary": {"enabled": False, "time": "08:00"},
@@ -80,6 +88,13 @@ RULE_INFO = {
     "tv_update_failed": ("TV app update failed", "warning"),
     "signin_failures": ("Too many failed dashboard sign-ins", "warning"),
     "app_updates": ("New app or blueprint release available", "info"),
+    "download_needs_attention": ("Download needs attention (replaced 3 times without a healthy release)", "warning"),
+    "download_doctor_paused": ("Download Doctor paused (most downloads failed at once: likely the network)", "warning"),
+    "profile_drift": ("Release profiles differ from the pack for over an hour", "warning"),
+    "indexer_degraded": ("Indexer degraded (few grabs import, or Prowlarr reports errors)", "warning"),
+    "library_language_mismatch": ("New import has neither the original language nor the second language", "info"),
+    "library_tv_incompatible": ("New import in AV1 or Dolby Vision without HDR fallback", "info"),
+    "disk_forecast": ("Media disk projected to fill up soon", "warning"),
 }
 
 
@@ -527,6 +542,150 @@ def collect_updates(rep: Optional[Dict], state: Dict) -> List[Condition]:
             event=True,
         ))
     return out
+
+
+# ---------------------------------------------------------------- media pipeline (plan section 9.8)
+
+PROFILE_DRIFT_SECONDS = 3600
+INDEXER_LAST_GRABS = 20
+INDEXER_MIN_GRABS = 5
+FORECAST_MIN_DAYS = 3        # a single big download day says little about the trend
+TV_INCOMPATIBLE = ("av1", "dv w/o hdr", "dv (w/o hdr")
+NOT_A_LANGUAGE = {"", "unknown", "original", "any"}
+
+
+def _utc_ts(iso) -> Optional[float]:
+    try:
+        return datetime.strptime(str(iso), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+    except (TypeError, ValueError):
+        return None
+
+
+def collect_doctor(status: Optional[Dict]) -> List[Condition]:
+    """Titles the Download Doctor gave up on, and its circuit breaker."""
+    if not isinstance(status, dict):
+        return []
+    out = []
+    sev = RULE_INFO["download_needs_attention"][1]
+    for title in status.get("needs_attention") or []:
+        out.append(Condition(f"download_attention:{title}", "download_needs_attention", sev, f"Download needs attention: {title}",
+                             f"{title} was replaced 3 times in 7 days without a healthy release, so the Download Doctor "
+                             "has stopped for it. Try an interactive search in Radarr or Sonarr, or another indexer."))
+    if status.get("breaker"):
+        out.append(Condition("download_doctor_paused", "download_doctor_paused", RULE_INFO["download_doctor_paused"][1],
+                             "Download Doctor paused",
+                             f"{status.get('grace') or 'Most downloads turned bad at once'}. That usually means the "
+                             "network or VPN is down rather than the releases; nothing is replaced until it clears."))
+    return out
+
+
+def collect_profile_drift(status: Optional[Dict], now_ts: float) -> List[Condition]:
+    """The 30-minute pack check has found differences for more than an hour."""
+    if not isinstance(status, dict) or not (status.get("settings") or {}).get("enabled", True):
+        return []
+    since = _utc_ts(status.get("drift_since"))
+    if status.get("in_sync") or since is None or now_ts - since < PROFILE_DRIFT_SECONDS:
+        return []
+    changes, findings = status.get("changes") or [], status.get("findings") or []
+    lines = [f"- {c.get('app')}: {c.get('change')}" for c in changes[:5]]
+    lines += [f"- {f.get('app')}: {f.get('message')}" for f in findings[:5]]
+    head = f"{len(changes)} setting(s) differ from the release profile pack"
+    if findings:
+        head += f", and {len(findings)} item(s) need a manual step"
+    tail = "Re-apply on Apps > Release profiles fixes the settings; the card names each manual step."
+    return [Condition("profile_drift", "profile_drift", RULE_INFO["profile_drift"][1], "Release profiles drifted",
+                      "\n".join([head + ":"] + lines + [tail]))]
+
+
+def collect_indexers(config: Dict, report: Optional[Dict]) -> List[Condition]:
+    """Per indexer: share of its last 20 finished grabs that imported (still-queued ones are not
+    counted yet), plus indexers Prowlarr has paused after errors."""
+    if not report:
+        return []
+    percent = config["rules"]["indexer_degraded"].get("percent", 30)
+    sev = RULE_INFO["indexer_degraded"][1]
+    imported, queued = report.get("imported") or set(), report.get("queued") or set()
+    results: Dict[str, List[bool]] = {}
+    seen = set()
+    for g in sorted(report.get("grabs") or [], key=lambda g: g.get("date") or "", reverse=True):
+        did = g.get("download_id")
+        if not did or did in seen or did in queued or not g.get("indexer"):
+            continue
+        seen.add(did)
+        results.setdefault(g["indexer"], []).append(did in imported)
+    out = []
+    for indexer, outcomes in sorted(results.items()):
+        recent = outcomes[:INDEXER_LAST_GRABS]
+        if len(recent) < INDEXER_MIN_GRABS:
+            continue
+        rate = 100.0 * sum(recent) / len(recent)
+        if rate < percent:
+            out.append(Condition(f"indexer_degraded:{indexer}", "indexer_degraded", sev, f"Indexer degraded: {indexer}",
+                                 f"{indexer}: {sum(recent)} of its last {len(recent)} finished grabs imported ({rate:.0f}%). "
+                                 "The rest were dead, fake or stuck releases. Lower its priority in Prowlarr or replace it."))
+    for f in report.get("prowlarr") or []:
+        name = f.get("indexer") or "indexer"
+        until = f" until {f['disabled_till']}" if f.get("disabled_till") else ""
+        out.append(Condition(f"indexer_failing:{name}", "indexer_degraded", sev, f"Indexer failing: {name}",
+                             f"Prowlarr has paused {name}{until} after repeated errors. Test it in Prowlarr > Indexers."))
+    return out
+
+
+def collect_imports(records: Optional[List[Dict]], state: Dict, second_language: str = "") -> List[Condition]:
+    """One-off events for imports seen since the last tick (one per download, so a season pack
+    is one message): neither the original nor the second language, or AV1 / Dolby Vision
+    without an HDR fallback, which many TVs cannot play."""
+    if not records:
+        return []
+    mark = state.setdefault("media_imports", {})
+    by_app: Dict[str, List[Dict]] = {}
+    for r in records:
+        by_app.setdefault(r["app"], []).append(r)
+    out: List[Condition] = []
+    for app, rows in by_app.items():
+        last = mark.get(app)
+        mark[app] = max([r["id"] for r in rows] + [last or 0])
+        if last is None:
+            continue  # first sight: start from here, never replay old imports
+        done = set()
+        for r in sorted((r for r in rows if r["id"] > last), key=lambda r: r["id"]):
+            group = r.get("download_id") or f"id{r['id']}"
+            if group in done:
+                continue
+            done.add(group)
+            title = r.get("title") or r.get("release") or "a new download"
+            release = r.get("release") or "unknown"
+            langs = {str(x).lower() for x in r.get("languages") or []} - NOT_A_LANGUAGE
+            wanted = {str(x).lower() for x in (r.get("original_language"), second_language) if x} - NOT_A_LANGUAGE
+            if langs and wanted and not langs & wanted:
+                sev = RULE_INFO["library_language_mismatch"][1]
+                have = ", ".join(sorted(x.title() for x in langs))
+                want = " or ".join(sorted(x.title() for x in wanted))
+                out.append(Condition(f"import_lang:{app}:{group}", "library_language_mismatch", sev, f"Wrong language? {title}",
+                                     f"{title} was imported with {have} audio; wanted {want}. Release: {release}.",
+                                     event=True))
+            formats = " ".join(r.get("formats") or []).lower()
+            if any(tag in formats for tag in TV_INCOMPATIBLE):
+                sev = RULE_INFO["library_tv_incompatible"][1]
+                out.append(Condition(f"import_tv:{app}:{group}", "library_tv_incompatible", sev, f"May not play on the TVs: {title}",
+                                     f"{title} was imported in AV1 or Dolby Vision without an HDR fallback. If a TV cannot "
+                                     f"play it, replace it from Radarr or Sonarr. Release: {release}.",
+                                     event=True))
+    return out
+
+
+def collect_disk_forecast(config: Dict, forecast: Optional[Dict], mount: str) -> List[Condition]:
+    """The media disk fills within the configured number of days at its recent growth rate."""
+    days = config["rules"]["disk_forecast"].get("days", 30)
+    if not forecast or not forecast.get("ready") or float(forecast.get("window_days") or 0) < FORECAST_MIN_DAYS:
+        return []
+    left = forecast.get("days_until_full")
+    if left is None or float(left) > days:
+        return []
+    daily = float(forecast.get("daily_delta_gb") or 0)
+    return [Condition(f"disk_forecast:{mount}", "disk_forecast", RULE_INFO["disk_forecast"][1], f"Disk projected full: {mount}",
+                      f"{mount} grows about {daily:.1f} GB a day (last {forecast.get('window_days')} days) and is full in "
+                      f"about {float(left):.0f} days. The Download Doctor's space report and compact replacement free space.")]
 
 
 def read_cpu_temp() -> Optional[float]:

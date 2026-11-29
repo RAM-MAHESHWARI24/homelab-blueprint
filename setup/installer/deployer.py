@@ -419,8 +419,30 @@ class Deployment:
                 install_cron(autoimport_cron, "mediaserver-autoimport", self.manifest, variables=self.template_vars())
                 self.log("Installed Radarr/Sonarr title-verified auto-import cron job.")
             self._install_download_doctor(module_dir)
+            if profiles_on:
+                self._install_profiles_check(module_dir)
         if prowlarr_key_file.exists():
             self.manifest.add_file(prowlarr_key_file)
+
+    def _install_profiles_check(self, module_dir: Path) -> None:
+        """The 30-minute drift check behind the Control Hub's Release profiles card, and the root
+        helper for its "Check now" and "Re-apply" buttons (docs/MEDIA_RELEASE_PROFILES.md)."""
+        cron = module_dir / "host" / "cron" / "mediaserver-profiles"
+        helper = self.root / "system" / "helpers" / "homelab-media-profiles"
+        if not cron.exists():
+            return
+        state = self.state_dir / "media-profiles"
+        try:
+            state.mkdir(parents=True, exist_ok=True)
+            os.chmod(state, 0o755)  # status.json is read by the Control Hub; it holds no secrets
+            self.manifest.add_dir(state)
+        except OSError as e:
+            self.warn(f"could not create {state}: {e}; release profile checks not installed")
+            return
+        if helper.exists():
+            install_helper_script(helper, self.manifest)
+        install_cron(cron, "mediaserver-profiles", self.manifest, variables=self.template_vars())
+        self.log("Installed the release profiles drift check (every 30 minutes; the Control Hub shows the result).")
 
     def _install_hub_keys(self) -> None:
         """Radarr, Sonarr, Seerr and Jellyfin API keys for the Control Hub's media views and the
@@ -473,13 +495,17 @@ class Deployment:
     def _apply_release_profiles(self) -> None:
         """Release profiles from apps/mediaserver/profiles (choices from mediaserver.env), then Seerr."""
         self.log("Applying release profiles (custom formats, both profiles, size limits, seeding policy)...")
-        applied = self._wire_script("profiles", [
+        args = [
             "apply", "--host", "127.0.0.1", "--env-file", str(self.etc_dir / "mediaserver.env"),
             "--data-dir", str(self.config.get("hdd_data", "/mnt/hdd/data")),
             "--puid", str(self.config.get("puid", 1000)), "--pgid", str(self.config.get("pgid", 1000)),
-        ])
+        ]
+        if self.linux:
+            # The Control Hub's Release Profiles card shows this at once, before the first 30-minute check.
+            args += ["--status-file", str(self.state_dir / "media-profiles" / "status.json")]
+        applied = self._wire_script("profiles", args)
         if applied:
-            self.log("Release profiles applied; check drift any time with `wire_arr.py profiles check`.")
+            self.log("Release profiles applied; the Control Hub's Release Profiles card shows drift from now on.")
         if self.config.get("media_admin_pass"):
             self._wire_script("seerr", ["--host", "127.0.0.1", "--admin-user", str(self.config.get("media_admin_user") or "admin"),
                                         "--admin-pass", str(self.config.get("media_admin_pass") or ""),

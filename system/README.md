@@ -66,6 +66,14 @@ Installed to `/usr/local/sbin/homelab-storage-ops` with the Control Hub (`NOPASS
 
 Installed to `/usr/local/sbin/homelab-config-apply` with the Control Hub (`NOPASSWD: /usr/local/sbin/homelab-config-apply *`). Validates configuration edits from stdin JSON, computes redacted diffs (`preview`), snapshots `/etc/homelab/config.json.bak` (`0600`) and re-renders `.env` files (`apply`), restores the previous snapshot (`undo`), or emits secret-free portable config (`export`). Install metadata is tracked in `/var/lib/homelab/installed.json`.
 
+* It finds the checkout from `HOMELAB_BLUEPRINT_ROOT`, then the install manifest's `install_dir`. The installed copy in `/usr/local/sbin` cannot use its own path for this.
+* The release preferences (`media_second_language`, `media_default_profile`, `media_codecs`, `media_seeding`, `media_stuck_downloads`) are checked together with the Setup Wizard's own rules (`setup/installer/release_prefs.py`).
+* Before re-rendering, it copies any `media_*` choice missing from `config.json` from the current `mediaserver.env`. An install upgraded from before the Release preferences step keeps its language and profile choices this way.
+
+### `helpers/homelab-media-profiles`
+
+Installed to `/usr/local/sbin/homelab-media-profiles` with the media module's profile pack, and allowed for the `homelab` user with exactly two sudoers lines (`check`, `apply`). It runs `apps/mediaserver/scripts/wire_arr.py profiles check|apply --status-file /var/lib/homelab/media-profiles/status.json`. It takes the cron job's lock, and every path comes from `config.json` and the install manifest. Output is one JSON line; the logs are `check.log` and `apply.log` beside the status file. The Control Hub's **Check now** and **Re-apply** buttons use it.
+
 ## 📂 Component Directory Structure
 
 ```

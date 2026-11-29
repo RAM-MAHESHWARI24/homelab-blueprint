@@ -48,8 +48,15 @@ No file editing or SSH is needed.
 | CPU temperature high | Warning | 80 °C for 2 minutes | From the kernel's thermal zone. Not every machine reports one. |
 | TV app update failed | Warning | on | New `[ERROR]` lines in the TV auto-updater log. Sent once per batch of errors; there is no "resolved" message. |
 | Too many failed dashboard sign-ins | Warning | on | An address hit the sign-in lockout (10 wrong passwords in 5 minutes). |
+| Download needs attention | Warning | on | The [Download Doctor](DOWNLOAD_DOCTOR.md) replaced one title 3 times in 7 days without finding a healthy release and stopped for it. Try an interactive search or another indexer. |
+| Download Doctor paused | Warning | on | Its circuit breaker tripped: most downloads turned bad at once, which usually means the network or VPN is down. Clears on the next normal run. |
+| Release profiles drifted | Warning | on | The 30-minute [profile pack check](MEDIA_RELEASE_PROFILES.md#drift-checks-in-the-control-hub) has found differences for more than an hour: settings Re-apply fixes, or a manual step. Usually another sync tool or a hand edit. |
+| Indexer degraded | Warning | under 30% | Fewer than 30% of an indexer's last 20 finished grabs imported (dead, fake or stuck releases; downloads still in the queue are not counted, and at least 5 are needed), or Prowlarr has paused the indexer after errors. |
+| Wrong language on a new import | Info | on | A new import has neither the title's original language nor your second audio language. Imports whose language is unknown are skipped. One message per download. |
+| New import may not play on the TVs | Info | on | A new import is AV1 or Dolby Vision without an HDR fallback. One message per download. |
+| Media disk projected full | Warning | within 30 days | The media folder's growth over the last days (at least 3 days of history) fills it within the set number of days. |
 
-Every rule can be switched off, and the numbers (percent, minutes, °C) can be changed
+Every rule can be switched off, and the numbers (percent, minutes, °C, days) can be changed
 in the Alerts dialog. Press **Save** afterwards.
 
 ## Choosing a channel

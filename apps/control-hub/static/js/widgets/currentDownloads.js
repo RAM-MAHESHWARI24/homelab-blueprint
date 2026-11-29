@@ -12,6 +12,7 @@ import { openModal, registerModal } from "../shared/modal.js";
 import { showToast } from "../shared/toast.js";
 import { renderOverview } from "./overview.js";
 import { appLink, runDoctorAction } from "./downloadDoctor.js";
+import { familySwitch, familySwitchLabel, familySwitchTarget } from "./releaseProfiles.js";
 
 const torrentTotalDl = $("torrent-total-dl");
 const torrentTotalUp = $("torrent-total-up");
@@ -192,6 +193,7 @@ export function renderTorrents(tq = {}) {
           <button type="button" class="btn-ghost btn-doc-remove" hidden>Remove only</button>
           <button type="button" class="btn-ghost btn-doc-protect" hidden>Protect</button>
           <button type="button" class="btn-ghost btn-doc-extend" hidden>Give 24 h more</button>
+          <button type="button" class="btn-ghost btn-doc-family" hidden></button>
           <a class="btn-ghost btn-doc-link" hidden target="_blank" rel="noopener noreferrer"></a>
         </div>
       `;
@@ -266,6 +268,15 @@ export function renderTorrents(tq = {}) {
       const docProtect = actWrap.querySelector(".btn-doc-protect");
       const docExtend = actWrap.querySelector(".btn-doc-extend");
       const docLink = actWrap.querySelector(".btn-doc-link");
+      const docFamily = actWrap.querySelector(".btn-doc-family");
+      const familyTarget = media && media.title_id != null ? familySwitchTarget(media.profile) : null;
+      if (docFamily) {
+        docFamily.hidden = !familyTarget;
+        if (familyTarget) {
+          docFamily.textContent = familySwitchLabel(familyTarget);
+          docFamily.onclick = () => familySwitch(media, familyTarget, docFamily);
+        }
+      }
       [docReplace, docRemove, docProtect, docExtend].forEach((b) => { if (b) b.hidden = !media; });
       if (media) {
         const appName = media.app === "sonarr" ? "Sonarr" : "Radarr";

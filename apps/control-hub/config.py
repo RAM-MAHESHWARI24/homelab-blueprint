@@ -176,6 +176,13 @@ DOCTOR_STATE_DIR = Path(os.getenv("DOCTOR_STATE_DIR", str(STATE_DIR / "download-
 DOCTOR_STATUS_FILE = os.getenv("DOCTOR_STATUS_FILE", str(DOCTOR_STATE_DIR / "status.json"))
 DOCTOR_OVERRIDES_FILE = os.getenv("DOCTOR_OVERRIDES_FILE", str(DOCTOR_STATE_DIR / "overrides.d" / "control-hub.json"))
 
+# Release profiles (the media module's `wire_arr.py profiles check`, a root cron job every 30
+# minutes). The hub reads its status.json; "Check now" and "Re-apply" run the root helper
+# through sudo, and preference edits go through homelab-config-apply.
+MEDIA_PROFILES_STATE_DIR = Path(os.getenv("MEDIA_PROFILES_STATE_DIR", str(STATE_DIR / "media-profiles")))
+MEDIA_PROFILES_STATUS_FILE = os.getenv("MEDIA_PROFILES_STATUS_FILE", str(MEDIA_PROFILES_STATE_DIR / "status.json"))
+MEDIA_PROFILES_HELPER = os.getenv("MEDIA_PROFILES_HELPER", "/usr/local/sbin/homelab-media-profiles")
+
 
 def get_host_timezone() -> str:
     """Returns the configured host IANA timezone name or local tzname."""

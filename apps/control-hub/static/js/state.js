@@ -10,6 +10,9 @@ export const state = {
   mediaQueueByHash: new Map(),
   mediaQueueVersion: 0,
 
+  // Release profiles card (/api/media/profiles): pack names, choices, drift
+  releaseProfiles: null,
+
   // Theme preference: "dark" | "light" | "system"
   themePreference: "dark",
 

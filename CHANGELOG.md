@@ -11,6 +11,21 @@ All notable changes to this project are listed here. The format follows [Keep a 
 - **Compact replacement of oversized TV** (Download Doctor `--job compact`): oversized seasons on `1080p Compact` (over 30 MB per minute) are replaced by 1080p releases at least 35% smaller, found with Sonarr's own search. Season packs with 10 seeders are preferred, otherwise single episodes. The old files go to the recycle bin only during the import of their replacements (Sonarr's own import when the new file scores higher, otherwise a verified manual import), and the GB saved are recorded. One title at a time, 20 GB headroom, paused while a video plays from the share. Plus a weekly space report (report only).
 - Guide: [playing over SMB with Nova Video Player](docs/SMB_PLAYBACK_WITH_NOVA.md) (NFO metadata owned by Radarr/Sonarr, audio and subtitle language, codecs, resume files).
 - **Control Hub: unified media queue and Download Doctor card.** Each torrent Radarr or Sonarr owns shows the app's clean title (a season pack is one row), profile, quality, score, languages, indexer, the swarm (seeds, peers, availability) and the Download Doctor's countdown, with **Replace now**, **Remove only**, **Protect**, **Give 24 h more** and **Open in Radarr/Sonarr**. A new Apps card shows the Doctor's mode, the downloads it is watching, recent replacements with their outcome (imported, and how fast) and the daily sweep. The Doctor reads protect / extend overrides from `overrides.d/*.json` as well as `overrides.json`; the installer makes `overrides.d` writable for the hub. New endpoints: `GET /api/media/queue`, `GET /api/media/doctor`, `POST /api/media/doctor/{download_id}/{action}`.
+- **Control Hub: Release Profiles card.** A 30-minute root cron job (`profiles check --status-file`) compares Radarr, Sonarr, Prowlarr and qBittorrent with the profile pack. The card shows the pack version, your release choices, the last re-apply and drift in two groups:
+  - **differences Re-apply fixes:** quality order, scores, the Radarr profile language, the soft-subtitle whitelist, size limits, Prowlarr Full Sync and seeders, Redownload Failed, the recycle bin and the qBittorrent settings;
+  - **items that need a manual step**, each with the step: old `1080p Balanced` profiles and pre-pack formats, an enabled blackhole download client, or a profile whose minimum score no release can reach.
+
+  **Check now** and **Re-apply** go through a new root helper, `homelab-media-profiles` (two sudoers lines). **Change release preferences** edits the wizard's choices (language, default profile, codecs, seeding, stuck downloads), re-applies, and makes a new default profile Seerr's default too. New endpoints: `GET /api/media/profiles`, `POST /api/media/profiles/apply`, `POST /api/media/profiles/check`, `PUT /api/media/profiles/preferences`.
+- **Per-title `1080p Family` switch.** **Move to 1080p Family** (or back to Compact) on app-owned downloads, the wanted list and the card's title search moves a movie or series between the two profiles and searches at once. New endpoints: `GET /api/media/titles`, `POST /api/media/titles/{kind}/{id}/profile`.
+- **Control Hub: seven media alert rules:**
+  - a download the Download Doctor gave up on;
+  - the Doctor's circuit breaker;
+  - release profiles drifting for more than an hour;
+  - an indexer with under 30% of its last 20 finished grabs imported, or one Prowlarr has paused;
+  - a new import with neither the original nor the second language;
+  - a new import in AV1 or Dolby Vision without an HDR fallback;
+  - the media disk projected full within 30 days.
+- The profile pack switches on Radarr's and Sonarr's **Redownload Failed** (both options), which the Download Doctor's replacements rely on. `profiles check` also reports the manual steps above.
 
 ### Changed
 - **Control Hub: deletes go through the apps.** Deleting a download Radarr or Sonarr owns removes it through that app's queue (remove, blocklist, search again), so the app picks another release; only manual torrents are deleted in qBittorrent. Download names are HTML-decoded, and stalled or metadata-stuck torrents count as stalled instead of active.
@@ -20,6 +35,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 - The schema migrator adds `MEDIA_PROFILES=off` to an existing install's `mediaserver.env`: an upgraded server keeps its current profiles until its owner runs `profiles migrate`.
 
 ### Fixed
+- `homelab-config-apply` failed on every installed server (`No module named 'core'`): the copy in `/usr/local/sbin` looked for the checkout next to itself. It now uses the install manifest. On an install upgraded from before the Release preferences step, a settings change no longer resets the release choices in `mediaserver.env` to the defaults (such as dropping the second language): they are first taken from the current file.
 - Control Hub: the Home Assistant YAML snippet on the System view can be focused and scrolled with the keyboard (WCAG 2.2 "scrollable region focusable", found by a live axe-core check).
 
 ### Removed

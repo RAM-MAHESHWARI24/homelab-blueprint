@@ -35,7 +35,7 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="css/style.css?v=42" />
+  <link rel="stylesheet" href="css/style.css?v=43" />
 </head>
 <body>
   <a href="#main-content" class="skip-link">Skip to main content</a>
@@ -483,6 +483,73 @@
           </div>
           <div id="doctor-body" class="doctor-body">
             <div class="empty-state">Checking the Download Doctor&hellip;</div>
+          </div>
+        </section>
+
+        <!-- Release profiles: pack drift checks, re-apply, wizard choices, 1080p Family titles (media pipeline plan 9.3) -->
+        <section class="panels console-sheet" id="release-profiles-panel" aria-labelledby="release-profiles-heading" hidden>
+          <div class="panel panel-head-strip panel-header-wrap">
+            <div class="panel-title-group">
+              <h2 id="release-profiles-heading">Release Profiles</h2>
+              <span class="panel-subtitle card-summary">Checking the release profiles&hellip;</span>
+            </div>
+            <div class="panel-actions">
+              <span id="profiles-state-pill" class="badge-status-unknown">Checking&hellip;</span>
+              <button type="button" id="btn-profiles-check" class="btn-secondary">Check now</button>
+              <button type="button" id="btn-profiles-apply" class="btn-secondary">Re-apply</button>
+            </div>
+          </div>
+          <div id="profiles-body" class="doctor-body">
+            <div class="empty-state">Checking the release profiles&hellip;</div>
+          </div>
+          <div class="doctor-body profiles-extra">
+            <details id="profiles-prefs-details" class="profiles-details">
+              <summary>Change release preferences</summary>
+              <form id="profiles-prefs-form" class="profiles-prefs" novalidate>
+                <div class="form-field">
+                  <label for="profiles-pref-language">Second audio language</label>
+                  <select id="profiles-pref-language" class="form-input"></select>
+                </div>
+                <div class="form-field">
+                  <label for="profiles-pref-default">Default profile for new requests</label>
+                  <select id="profiles-pref-default" class="form-input"></select>
+                </div>
+                <fieldset class="form-field profiles-codecs">
+                  <legend>The TVs and players decode</legend>
+                  <label><input type="checkbox" name="codec" value="hevc" /> HEVC (x265)</label>
+                  <label><input type="checkbox" name="codec" value="av1" /> AV1</label>
+                  <label><input type="checkbox" name="codec" value="dv" /> Dolby Vision without HDR10</label>
+                </fieldset>
+                <div class="form-field">
+                  <label for="profiles-pref-seeding">Seeding</label>
+                  <select id="profiles-pref-seeding" class="form-input">
+                    <option value="while-it-helps">Seed while it helps (ratio 1, 24 h)</option>
+                    <option value="off">No seeding after download</option>
+                  </select>
+                </div>
+                <div class="form-field">
+                  <label for="profiles-pref-stuck">Stuck downloads</label>
+                  <select id="profiles-pref-stuck" class="form-input">
+                    <option value="replace">Replace them automatically (Download Doctor)</option>
+                    <option value="off">Leave them alone</option>
+                  </select>
+                </div>
+                <div class="profiles-prefs-actions">
+                  <button type="submit" id="btn-profiles-save" class="btn-primary">Save and re-apply</button>
+                  <p id="profiles-prefs-note" class="doctor-note"></p>
+                </div>
+              </form>
+            </details>
+            <details id="profiles-titles-details" class="profiles-details">
+              <summary id="profiles-titles-summary">1080p Family titles</summary>
+              <p class="doctor-note">Titles on 1080p Family only download releases with the second audio language. Moving a title starts a search at once.</p>
+              <form id="profiles-title-search" class="profiles-title-search" role="search">
+                <label for="profiles-title-query" class="sr-only">Find a title in the library</label>
+                <input type="search" id="profiles-title-query" class="form-input search-input" placeholder="Find a movie or series&hellip;" autocomplete="off" />
+                <button type="submit" class="btn-secondary">Search</button>
+              </form>
+              <div id="profiles-titles-list" aria-live="polite"></div>
+            </details>
           </div>
         </section>
 
@@ -2346,6 +2413,6 @@
   </div>
 
   <script src="/js/auth.js?v=6"></script>
-  <script type="module" src="/js/app.js?v=42"></script>
+  <script type="module" src="/js/app.js?v=43"></script>
 </body>
 </html>

@@ -52,6 +52,8 @@ Control Hub is organized into modular Python backend widgets (`widgets/`) and ma
 
 **Download Doctor card.** When the media module's Download Doctor is installed, the Apps view shows its mode (watch-only until a date, active or off), the downloads it is watching, recent replacements with their outcome ("imported after 1.2 h"), and the daily sweep, compact replacement and space report. The hub only reads the Doctor's `status.json` (`DOCTOR_STATUS_FILE`) and writes protect / extend overrides to `overrides.d/control-hub.json` in the Doctor's state folder (`DOCTOR_OVERRIDES_FILE`), which the installer makes group-writable for the hub's user. The guide is [Download Doctor](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/blob/main/docs/DOWNLOAD_DOCTOR.md).
 
+**Release Profiles card** (`widgets/media_profiles.py`). It shows the media module's profile pack: its version, the release choices (second language, default profile, codecs, seeding, stuck downloads) and the last re-apply. It also lists drift in two groups: differences **Re-apply** fixes, and items that need a manual step, each with the step (old profiles, a blackhole download client, a profile whose minimum score cannot be reached). The data comes from `status.json` (`MEDIA_PROFILES_STATUS_FILE`), written by a 30-minute root cron job. **Check now** and **Re-apply** run the root helper `homelab-media-profiles` (`MEDIA_PROFILES_HELPER`) through sudo. **Change release preferences** saves through `homelab-config-apply` and then re-applies; a new default profile also becomes Seerr's default. **Move to 1080p Family** (or back to Compact) appears on app-owned downloads, on the wanted list and in the card's title search. It changes the title's profile with the hub's Radarr/Sonarr key and starts a search. Guide: [release profiles](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/blob/main/docs/MEDIA_RELEASE_PROFILES.md#drift-checks-in-the-control-hub).
+
 **Media keys.** The media views (calendar, wanted list, Seerr requests, recently added) and the Sleep Guard's Jellyfin check need the apps' API keys. The installer writes them as `radarr.key`, `sonarr.key`, `seerr.key` and `jellyfin.key` in `/etc/homelab` (0640 root:homelab) with `apps/mediaserver/scripts/wire_arr.py hub-keys`, and the hub reads them at start; a `RADARR_API_KEY` (or `SONARR_`, `SEERR_`, `JELLYFIN_`) in the environment wins over the file. After running `hub-keys` by hand, restart `control-hub.service`.
 
 ### 4. 📸 Immich & Noodle Backup Monitor (`widgets/backup_sync.py`)
@@ -65,6 +67,7 @@ Control Hub is organized into modular Python backend widgets (`widgets/`) and ma
 
 ### 4b. 🔔 Alerts (`widgets/alerts.py`, `core/alerts.py`)
 * Sends a message when something needs attention: photo backup failed, interrupted or older than 26 hours; backup remote not reachable (Drive login expired); a disk over 85% or 95%; an app stopped or unhealthy for 5 minutes; CPU above 80 °C for 2 minutes; a TV app update failed; too many failed dashboard sign-ins.
+* Media pipeline rules: a download the Download Doctor gave up on, its circuit breaker, release profiles drifting for over an hour, an indexer whose grabs rarely import (or that Prowlarr paused), a new import with neither the original nor the second language, a new import in AV1 or Dolby Vision without fallback, and the media disk projected full within 30 days. App histories are fetched at most every 5 to 30 minutes.
 * Channels: ntfy (phone app, no account; the dashboard can generate a private topic), Telegram, Discord and email (SMTP), each with a **Send test** button.
 * Each alert is sent once, repeated after 24 hours if still open, and followed by "Resolved" when it clears. During quiet hours (default 23:00 to 07:00) only critical alerts go out; the rest arrive as one message when quiet hours end. An optional daily summary goes out at a set time.
 * Setup for every channel: [Control Hub Alerts guide](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/blob/develop/docs/CONTROL_HUB_ALERTS.md).
@@ -156,6 +159,12 @@ Accessible via the header button **🤖 AI Copilot** (`btn-open-ai-copilot`), th
 | `POST` | `/api/torrents/<hash>/action` | Per-torrent `pause`, `resume`, `delete`, or priority change. `delete` of an app-owned download goes through Radarr/Sonarr (`blocklist`, `search`, default true); otherwise qBittorrent with optional `delete_files` |
 | `GET` | `/api/media/queue` | Unified media queue: Radarr/Sonarr queue rows joined with qBittorrent and the Download Doctor (app queues cached 10 s) |
 | `GET` | `/api/media/doctor` | The Download Doctor's status and the protect / extend overrides in force |
+| `GET` | `/api/media/profiles` | Release profiles status: pack version, choices, drift, findings, last apply, running job |
+| `POST` | `/api/media/profiles/apply` | Re-apply the profile pack (root helper, in the background) |
+| `POST` | `/api/media/profiles/check` | Check the apps against the pack now (read-only) |
+| `PUT` | `/api/media/profiles/preferences` | Change the release choices (through `homelab-config-apply`), then re-apply |
+| `GET` | `/api/media/titles` | Library titles by name, or every title on one pack profile, with counts |
+| `POST` | `/api/media/titles/{kind}/{id}/profile` | Move one movie or series to 1080p Compact or 1080p Family and search |
 | `POST` | `/api/media/doctor/<download_id>/<action>` | `replace` or `remove` through the owning app, or `protect`, `unprotect`, `extend` (24 h) for the Doctor |
 | `GET` / `POST` | `/api/torrents/limits` | Read or update global DL/UL speed caps, alt-speed mode toggle, and evening schedule |
 | `GET` | `/api/backup/status` | Photo & media cloud backup status, quota, and restore test telemetry |
