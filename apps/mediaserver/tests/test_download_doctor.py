@@ -65,6 +65,8 @@ class FakeArr:
         self.blocklist = blocklist or []
         self.movies = movies or {}
         self.episodes = episodes or {}
+        self.history = []                     # GET /history/movie or /history/series
+        self.history_calls = 0
         self.calls = []
 
     def request_json(self, path, method="GET", payload=None):
@@ -90,6 +92,9 @@ class FakeArr:
             return 200, [f for f in self.files if f["seriesId"] == sid]
         if path == "/api/v3/command":
             return 201, {}
+        if path.startswith("/api/v3/history/movie?") or path.startswith("/api/v3/history/series?"):
+            self.history_calls += 1
+            return 200, copy.deepcopy(self.history)
         if path.startswith("/api/v3/blocklist?"):
             return 200, {"records": self.blocklist}
         if path.startswith("/api/v3/blocklist/bulk"):
@@ -326,6 +331,61 @@ class TestSweepAndPrune(Base):
         self.doctor(FakeQbit([]), {"radarr": radarr}, T0).run_sweep()
         self.doctor(FakeQbit([]), {"radarr": radarr}, T0 + 600).run_stuck()
         self.assertIn("sweep", dd.read_json(self.dir / "status.json", {}))
+
+
+class TestHubIntegration(Base):
+    """What the Control Hub card reads and writes (plan section 9.2)."""
+
+    def test_hub_overrides_in_overrides_d_protect_and_extend(self):
+        (self.dir / "overrides.d").mkdir()
+        (self.dir / "overrides.d" / "control-hub.json").write_text(
+            '{"protect": ["aa"], "extend": {"bb": %d}}' % (T0 + 30 * H), encoding="utf-8")
+        (self.dir / "overrides.json").write_text('{"protect": ["cc"], "extend": {"BB": 1}}', encoding="utf-8")
+        qbit = FakeQbit([torrent("aa", state="metaDL"), torrent("bb", state="metaDL"), torrent("cc", state="metaDL")])
+        radarr = FakeArr([record(1, "aa", movie=11), record(2, "bb", movie=12), record(3, "cc", movie=13)])
+        status, _ = self.checks(qbit, {"radarr": radarr}, T0, 3)
+        self.assertEqual(radarr.deletes(), [], "protected twice, and given 30 more hours")
+        self.assertEqual([p["hash"] for p in status["problems"]], ["BB"])
+        self.assertIsNone(status["problems"][0]["patience_hours"])
+
+    def test_junk_in_overrides_is_ignored(self):
+        (self.dir / "overrides.d").mkdir()
+        (self.dir / "overrides.d" / "x.json").write_text('{"protect": ["../etc", 5], "extend": {"aa": "soon"}}', encoding="utf-8")
+        (self.dir / "overrides.d" / "y.json").write_text("not json", encoding="utf-8")
+        self.assertEqual(dd.load_overrides(self.dir), {"protect": [], "extend": {}})
+
+    def test_recent_replacements_with_outcome(self):
+        qbit = FakeQbit([torrent("aa", state="metaDL")])
+        radarr = FakeArr([record(1, "aa", movie=11, title="Goldfinger.1964.1080p")])
+        _, t = self.checks(qbit, {"radarr": radarr}, T0, 3)
+        self.assertEqual(len(radarr.deletes()), 1)
+        status = self.doctor(qbit, {"radarr": radarr}, t).run_stuck()
+        (recent,) = status["recent"]
+        self.assertEqual((recent["title"], recent["reason"], recent["action"], recent["would"]),
+                         ("Goldfinger.1964.1080p", "metadata", "replace", False))
+        self.assertIsNone(recent["outcome"])
+        replaced_at = dd.read_json(self.dir / "state.json", {})["history"][0]["ts"]
+        radarr.history = [{"eventType": "grabbed", "date": dd.iso(replaced_at + 60)},
+                          {"eventType": "downloadFolderImported", "date": dd.iso(replaced_at + 1.5 * H)}]
+        status = self.doctor(qbit, {"radarr": radarr}, t + 2 * H).run_stuck()
+        self.assertEqual((status["recent"][0]["outcome"], status["recent"][0]["imported_after_hours"]), ("imported", 1.5))
+        calls = radarr.history_calls
+        self.doctor(qbit, {"radarr": radarr}, t + 3 * H).run_stuck()
+        self.assertEqual(radarr.history_calls, calls, "a known outcome is not asked again")
+
+    def test_no_import_within_seven_days(self):
+        qbit = FakeQbit([torrent("aa", state="metaDL")])
+        radarr = FakeArr([record(1, "aa", movie=11)])
+        _, t = self.checks(qbit, {"radarr": radarr}, T0, 3)
+        status = self.doctor(qbit, {"radarr": radarr}, t + 8 * 24 * H).run_stuck()
+        self.assertEqual(status["recent"][0]["outcome"], "no import within 7 days")
+
+    def test_watch_only_decisions_are_listed_without_an_outcome_check(self):
+        qbit = FakeQbit([torrent("aa", state="metaDL")])
+        radarr = FakeArr([record(1, "aa", movie=11)])
+        status, _ = self.checks(qbit, {"radarr": radarr}, T0, 3, watch_days=7)
+        self.assertTrue(status["recent"][0]["would"])
+        self.assertEqual(radarr.history_calls, 0)
 
 
 class TestSchedule(unittest.TestCase):

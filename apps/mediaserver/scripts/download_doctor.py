@@ -72,6 +72,10 @@ BREAKER_SHARE, BREAKER_MIN = 0.6, 5
 SWEEP_PER_DAY, SWEEP_REPEAT = 10, 14 * DAY
 OVERSIZED_MB_PER_MIN = {"radarr": 55, "sonarr": 30}
 PRUNE_AGE = 60 * DAY
+OVERRIDES_DIR = "overrides.d"
+RECENT_SHOWN = 10                       # replacements listed in status.json
+OUTCOME_WINDOW = 7 * DAY                # a replacement with no import after this "found nothing"
+OUTCOME_CHECKS_PER_RUN = 5
 
 
 # ------------------------------------------------------------------ helpers
@@ -102,6 +106,31 @@ def read_json(path: Path, default: Any) -> Any:
             return json.load(fh)
     except (OSError, ValueError):
         return default
+
+
+def _hex(value: Any) -> bool:
+    return isinstance(value, str) and 0 < len(value) <= 64 and all(c in "0123456789abcdefABCDEF" for c in value)
+
+
+def load_overrides(state_dir: Path) -> Dict[str, Any]:
+    """overrides.json plus every overrides.d/*.json. The Control Hub, which cannot write the
+    root-owned state folder, keeps its own file in overrides.d (group-writable, made by the
+    installer). Protect lists are joined; for "give more time" the latest deadline wins.
+    Anything that isn't a torrent hash is ignored."""
+    protect, extend = set(), {}
+    for path in [state_dir / "overrides.json"] + sorted((state_dir / OVERRIDES_DIR).glob("*.json")):
+        data = read_json(path, {})
+        if not isinstance(data, dict):
+            continue
+        protect |= {h.upper() for h in data.get("protect") or [] if _hex(h)}
+        for h, until in (data.get("extend") or {}).items() if isinstance(data.get("extend"), dict) else []:
+            try:
+                until = float(until)
+            except (TypeError, ValueError):
+                continue
+            if _hex(h):
+                extend[h.upper()] = max(until, extend.get(h.upper(), 0.0))
+    return {"protect": sorted(protect), "extend": extend}
 
 
 def permanent_import_block(record: Dict[str, Any]) -> bool:
@@ -202,7 +231,7 @@ class Doctor:
         self.state.setdefault("created", self.now)
         for key, empty in (("torrents", {}), ("history", []), ("searched", {}), ("healthy", []), ("alerts", [])):
             self.state.setdefault(key, empty)
-        self.overrides = read_json(self.dir / "overrides.json", {})
+        self.overrides = load_overrides(self.dir)
         self.watch_until = self.state["created"] + watch_days * DAY
         self.watch_only = dry_run or self.now < self.watch_until
         self.calls: List[Dict[str, Any]] = []   # what this run did or would do (status + tests)
@@ -290,7 +319,7 @@ class Doctor:
         by_hash, owned, errors = self.managed(torrents)
         status["errors"] += errors
         status["managed"] = len(by_hash)
-        protect = {h.upper() for h in self.overrides.get("protect", [])}
+        protect = set(self.overrides["protect"])
 
         seen: Dict[str, Dict[str, Any]] = {}
         bad_now, healthy_now = set(), []
@@ -335,13 +364,13 @@ class Doctor:
             t = by_hash[h]
             patience, action = RULES[entry["reason"]]
             near = float(t.get("progress") or 0) >= 0.9 and float(t.get("availability") or 0) >= 1
-            extend_until = (self.overrides.get("extend") or {}).get(h) or (self.overrides.get("extend") or {}).get(h.lower())
+            extend_until = self.overrides["extend"].get(h)
             if near:
                 patience *= 2
             if extend_until and self.now < float(extend_until):
                 patience = float("inf")
             title = records[0].get("title") or t.get("name") or h
-            row = {"title": title, "app": app, "reason": entry["reason"], "hours_bad": round(entry["bad_seconds"] / HOUR, 1),
+            row = {"title": title, "app": app, "hash": h, "reason": entry["reason"], "hours_bad": round(entry["bad_seconds"] / HOUR, 1),
                    "patience_hours": None if patience == float("inf") else round(patience / HOUR, 1),
                    "progress": round(float(t.get("progress") or 0), 4), "indexer": records[0].get("indexer")}
             status["problems"].append(row)
@@ -360,6 +389,7 @@ class Doctor:
 
         self.state["torrents"] = {h: e for h, e in seen.items() if not e.get("removed")}
         self.state["healthy"] = healthy_now
+        self.check_outcomes()
         self.save(self._finish(status))
         return status
 
@@ -390,12 +420,14 @@ class Doctor:
             return "waiting (rate limit)"
         if self.watch_only:
             entry["would_done"] = True
-            self.state["history"].append({"ts": self.now, "key": key, "title": title, "would": True})
+            self.state["history"].append({"ts": self.now, "key": key, "title": title, "app": app, "reason": entry["reason"],
+                                          "action": action, "would": True})
             self.audit(dict(base, action=f"would_{action}"))
             return f"would {action}"
         ok, detail = self.remove(self.arrs[app], records, blocklist=action == "replace")
         if ok:
-            self.state["history"].append({"ts": self.now, "key": key, "title": title})
+            self.state["history"].append({"ts": self.now, "key": key, "title": title, "app": app, "reason": entry["reason"],
+                                          "action": action})
             entry["removed"] = True
         self.audit(dict(base, action=action, result="ok" if ok else f"failed: {detail}"))
         return action if ok else "failed"
@@ -424,8 +456,43 @@ class Doctor:
             "needs_attention": sorted({h["title"] for h in self._recent(ITEM_WINDOW) if counts.get(h["key"], 0) >= ITEM_CAP}),
             "alerts": [dict(a, ts=iso(a["ts"])) for a in self.state["alerts"][-10:]],
             "last_actions": self.calls[-10:],
+            "recent": [dict({k: h.get(k) for k in ("title", "app", "reason", "action", "outcome", "imported_after_hours")},
+                            ts=iso(h["ts"]), would=bool(h.get("would")))
+                       for h in reversed([x for x in self.state["history"] if x.get("action")][-RECENT_SHOWN:])],
         })
         return status
+
+    def check_outcomes(self) -> None:
+        """Did each recent real replacement import, and how fast? One history GET per entry,
+        a few per run, until it imports or the 7-day window passes (plan section 9.2)."""
+        checked = 0
+        for h in self.state["history"]:
+            if h.get("would") or h.get("outcome") or h.get("action") not in ("replace", "remove"):
+                continue
+            if self.now - h["ts"] > OUTCOME_WINDOW:
+                h["outcome"] = "no import within 7 days"
+                continue
+            if checked >= OUTCOME_CHECKS_PER_RUN:
+                break
+            parts = str(h.get("key", "")).split(":")
+            app = parts[0]
+            arr = self.arrs.get(app)
+            if arr is None or len(parts) < 3:
+                continue
+            checked += 1
+            if app == "radarr":
+                st, data = arr.request_json(f"/api/v3/history/movie?movieId={parts[2]}")
+            else:
+                season = f"&seasonNumber={parts[4]}" if len(parts) > 4 and parts[4] not in ("", "None") else ""
+                st, data = arr.request_json(f"/api/v3/history/series?seriesId={parts[2]}{season}")
+            if st != 200 or not isinstance(data, list):
+                continue
+            imports = [parse_ts(r.get("date")) for r in data
+                       if isinstance(r, dict) and r.get("eventType") == "downloadFolderImported"]
+            after = sorted(t for t in imports if t and t > h["ts"])
+            if after:
+                h["outcome"] = "imported"
+                h["imported_after_hours"] = round((after[0] - h["ts"]) / HOUR, 1)
 
     # ----------------------------------------------------------------- sweep
     def run_sweep(self) -> Dict[str, Any]:

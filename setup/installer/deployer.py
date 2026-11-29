@@ -450,6 +450,19 @@ class Deployment:
         except OSError as e:
             self.warn(f"could not create {doctor_dir}: {e}; Download Doctor not installed")
             return
+        # The Control Hub's protect / "give 24 h more" buttons write overrides.d/control-hub.json,
+        # which the Doctor (root) reads next to its own overrides.json: setgid, group-writable.
+        overrides_dir = doctor_dir / "overrides.d"
+        try:
+            overrides_dir.mkdir(exist_ok=True)
+            if self.linux:
+                import grp
+
+                os.chown(overrides_dir, 0, grp.getgrnam(SERVICE_USER).gr_gid)
+            os.chmod(overrides_dir, 0o2775)
+            self.manifest.add_dir(overrides_dir)
+        except (KeyError, OSError, ImportError) as e:
+            self.warn(f"could not prepare {overrides_dir}: {e}; the Control Hub cannot protect downloads")
         install_cron(cron, "mediaserver-download-doctor", self.manifest, variables=self.template_vars())
         self.log("Installed the Download Doctor: stuck downloads every 10 minutes, watch-only for its first 7 days.")
 
