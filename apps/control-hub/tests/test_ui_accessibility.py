@@ -1271,6 +1271,8 @@ class TestControlHubUiAccessibility(unittest.TestCase):
                     self._assert_layout_and_touch_targets(page, width, f"apps-doctor@{width}")
                     self._assert_axe_wcag_aa(page, f"dark:apps-doctor@{width}x{height}")
                     page.click("#btn-theme-toggle")
+                    page.wait_for_function("() => document.documentElement.dataset.theme === 'light'")
+                    page.wait_for_timeout(600)   # let the colour transitions finish before measuring contrast
                     self._assert_axe_wcag_aa(page, f"light:apps-doctor@{width}x{height}")
                     self.assertEqual(page_errors, [])
                     self.assertEqual(console_errors, [])
