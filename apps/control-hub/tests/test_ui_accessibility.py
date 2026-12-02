@@ -1353,6 +1353,9 @@ class TestControlHubUiAccessibility(unittest.TestCase):
                 page.click("#btn-theme-toggle")
                 page.wait_for_function("() => document.documentElement.dataset.theme === 'light'")
                 page.wait_for_timeout(600)
+                # Content scrolled under the sticky header counts as "obscured" for axe target-size,
+                # so check from a fixed scroll position rather than wherever the clicks left it.
+                page.evaluate("window.scrollTo(0, 0)")
                 self._assert_axe_wcag_aa(page, f"light:apps-profiles@{width}x{height}")
                 self.assertEqual(page_errors, [])
                 self.assertEqual(console_errors, [])
