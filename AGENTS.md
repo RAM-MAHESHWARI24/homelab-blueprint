@@ -37,7 +37,7 @@ Every agent proposing modifications must honor these five non-negotiable invaria
 
 ### 1.5. Sleep Guard & Power Deferral ([`ADR-0003`](docs/adr/0003-acpi-s3-sleep-guard-power-automation.md))
 * **The Rule:** Never remove or bypass active condition guards in `apps/control-hub/host/server-suspend.sh`.
-* **Guards:** Active qBittorrent downloads, active LAN SMB file streams, and `/run/server-suspend.skip` UI flags must defer S3 suspend.
+* **Guards:** Active qBittorrent downloads, files open on the LAN SMB shares (not idle mounts), and `/run/server-suspend.skip` UI flags must defer S3 suspend.
 
 ### 1.6. Modules Stay Self-Contained ([`docs/RELEASING.md`](docs/RELEASING.md))
 * **The Rule:** Each `apps/<module>/` folder with `"publish": true` in its `module.json` is published as its own repository. Code in it must never reach another module's folder or a path outside its own, and its README must not link outside it (use absolute GitHub URLs to the blueprint instead).

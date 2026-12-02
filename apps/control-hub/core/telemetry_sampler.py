@@ -29,6 +29,7 @@ from config import (
     QBITTORRENT_URL,
     QBITTORRENT_USER,
 )
+from core import smb_activity
 from core.metrics_history import record_sample as record_history_sample
 
 VIRTUAL_NIC_PREFIXES = (
@@ -476,6 +477,8 @@ telemetry_state = {
             "name": f"OS Root (/ - {DETECTED_ROOT_DEV})" if DETECTED_ROOT_DEV else "OS Root (/)",
         },
         "smb_clients": [],
+        "smb_now_playing": [],
+        "smb_open_files_supported": False,
         "jellyfin_streams": [],
     },
     "cpu": {
@@ -541,31 +544,17 @@ def format_eta(seconds, state):
     return f"{hours}h {mins}m"
 
 
-def get_smb_sessions():
-    """Parses active Samba share connections via smbstatus."""
-    sessions = []
+def get_smb_activity():
+    """Samba share connections and open video files (now playing on the TVs)."""
     try:
-        proc = subprocess.run(
-            ["sudo", "-n", "/usr/bin/smbstatus", "-S"],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            text=True,
-            timeout=1.5,
-        )
-        for line in proc.stdout.splitlines():
-            stripped = line.strip()
-            if not stripped or stripped.startswith(("Service", "---", "Samba", "PID")):
-                continue
-            parts = stripped.split()
-            if len(parts) >= 3 and parts[1].isdigit() and parts[0] != "IPC$":
-                sessions.append({
-                    "share": parts[0],
-                    "ip": parts[2],
-                    "connected_at": " ".join(parts[3:7]) if len(parts) >= 7 else "Connected",
-                })
+        return smb_activity.sample()
     except Exception:
-        pass
-    return sessions
+        return {"open_files_supported": False, "clients": [], "now_playing": []}
+
+
+def get_smb_sessions():
+    """Active Samba share connections (kept for callers that only need the list)."""
+    return get_smb_activity()["clients"]
 
 
 def get_jellyfin_streams():
@@ -778,6 +767,8 @@ def telemetry_worker():
     prev_time = time.time()
     last_slow_poll = 0.0
     smb_clients = []
+    smb_now_playing = []
+    smb_open_files_supported = False
     jellyfin_streams = []
 
     # Initial CPU counters
@@ -935,7 +926,10 @@ def telemetry_worker():
 
             # 5. Sample SMB and Jellyfin every 15 seconds (monotonic delta, avoids sudo PAM log spam)
             if now - last_slow_poll >= 15.0:
-                smb_clients = get_smb_sessions()
+                smb = get_smb_activity()
+                smb_clients = smb["clients"]
+                smb_now_playing = smb["now_playing"]
+                smb_open_files_supported = bool(smb.get("open_files_supported"))
                 jellyfin_streams = get_jellyfin_streams()
                 last_slow_poll = now
 
@@ -1020,6 +1014,8 @@ def telemetry_worker():
                         "name": f"OS Root (/ - {DETECTED_ROOT_DEV})" if DETECTED_ROOT_DEV else "OS Root (/)",
                     },
                     "smb_clients": smb_clients,
+                    "smb_now_playing": smb_now_playing,
+                    "smb_open_files_supported": smb_open_files_supported,
                     "jellyfin_streams": jellyfin_streams,
                 }
                 telemetry_state["cpu"] = {

@@ -3240,6 +3240,11 @@ td.ledger-cell-group {
   color: var(--info-text);
 }
 
+.client-type-tag.playing {
+  background: var(--success-bg);
+  color: var(--success-text);
+}
+
 .client-status-txt {
   font-size: 0.8rem;
   color: var(--text-secondary);
@@ -3253,6 +3258,10 @@ td.ledger-cell-group {
   height: 7px;
   border-radius: 50%;
   background: var(--success-text);
+}
+
+.client-dot.is-idle {
+  background: var(--text-secondary);
 }
 
 /* Network & Speedtest */

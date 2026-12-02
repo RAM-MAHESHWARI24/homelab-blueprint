@@ -347,10 +347,113 @@ class TestSystemPowerAndHostDaemons(unittest.TestCase):
         """TC-SYS-05: Verify server-suspend.sh contains all ADR-0003 stream/download/SMB deferral guards"""
         script_path = REPO_ROOT / "apps" / "control-hub" / "host" / "server-suspend.sh"
         text = script_path.read_text(encoding="utf-8")
-        self.assertIn("smbstatus -S", text)
+        self.assertIn("smbstatus --json", text)
+        self.assertIn("smbstatus -L", text, "Samba without --json falls back to open video files")
+        self.assertNotIn("smbstatus -S", text, "An idle mapped share must not defer sleep (D5)")
         self.assertIn("/api/v2/transfer/info", text)
         self.assertIn("/Sessions", text)
         self.assertIn("Active Jellyfin media playback", text)
+
+    def _run_with_fake_smbstatus(self, json_out=None, locks_out=""):
+        """Runs the dry-run guard with a fake smbstatus first on PATH."""
+        bin_dir = self.test_dir / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "smbstatus.json").write_text(json_out or "", encoding="utf-8")
+        (bin_dir / "smbstatus.locks").write_text(locks_out, encoding="utf-8")
+        fake = bin_dir / "smbstatus"
+        fake.write_text("\n".join([
+            "#!/usr/bin/env bash",
+            "set -euo pipefail",
+            'here="$(cd "$(dirname "$0")" && pwd)"',
+            'case "${1:-}" in',
+            '  --json) [ -s "$here/smbstatus.json" ] || { echo "smbstatus: unknown option --json" >&2; exit 1; }',
+            '          cat "$here/smbstatus.json" ;;',
+            '  -L) cat "$here/smbstatus.locks" ;;',
+            '  *) echo "MediaDrive 100 192.0.2.20 Tue Dec  2 19:32:28 2026 IST" ;;',
+            "esac",
+            "",
+        ]), encoding="utf-8", newline="\n")
+        fake.chmod(0o755)
+        env = os.environ.copy()
+        env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
+        env["SERVER_SUSPEND_LOG"] = str(self.log_file)
+        env["SERVER_SUSPEND_SKIP"] = str(self.skip_file)
+        env["SERVER_SUSPEND_OVERRIDE"] = str(self.override_file)
+        env["SERVER_SUSPEND_CONF"] = str(self.conf_file)
+        env["CONTROL_HUB_ENV"] = str(self.test_dir / "missing.env")
+        env.pop("QBITTORRENT_PASS", None)
+        env.pop("JELLYFIN_API_KEY", None)
+        env["JELLYFIN_KEY_FILE"] = str(self.test_dir / "missing.key")
+        proc = subprocess.run(["bash", str(self.suspend_script), "--dry-run"],
+                              env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        return self.log_file.read_text(encoding="utf-8")
+
+    def _smb_json(self, open_files):
+        return json.dumps({
+            "sessions": {"1": {"server_id": {"pid": "100"}, "remote_machine": "192.0.2.20"}},
+            "tcons": {"a": {"service": "MediaDrive", "server_id": {"pid": "100"}, "machine": "192.0.2.20"}},
+            "open_files": open_files,
+        })
+
+    @unittest.skipIf(os.name == "nt", "Bash script execution test requires Linux runner (CI / Ubuntu)")
+    @unittest.skipUnless(shutil.which("jq"), "jq is needed for the smbstatus --json guard")
+    def test_suspend_ignores_idle_smb_mount(self):
+        """TC-SYS-06 (D5): a mapped share with only directory handles open does not defer sleep"""
+        media = self.test_dir / "data"
+        (media / "movies").mkdir(parents=True)
+        log = self._run_with_fake_smbstatus(self._smb_json({
+            f"{media}/movies": {"service_path": str(media), "filename": "movies", "opens": {}},
+            "/.": {"service_path": "/", "filename": ".", "opens": {}},
+        }))
+        self.assertNotIn("[DEFER]", log)
+        self.assertIn("[DRY_RUN]", log)
+
+    @unittest.skipIf(os.name == "nt", "Bash script execution test requires Linux runner (CI / Ubuntu)")
+    @unittest.skipUnless(shutil.which("jq"), "jq is needed for the smbstatus --json guard")
+    def test_suspend_defers_while_video_plays_from_share(self):
+        """TC-SYS-07: an open video file on the share defers sleep and names the file"""
+        media = self.test_dir / "data"
+        folder = media / "movies" / "Dune Part Two (2024)"
+        folder.mkdir(parents=True)
+        (folder / "Dune Part Two (2024).mkv").write_bytes(b"x")
+        log = self._run_with_fake_smbstatus(self._smb_json({
+            f"{media}/movies": {"service_path": str(media), "filename": "movies", "opens": {}},
+            "k": {"service_path": f"{media}/", "filename": "movies/Dune Part Two (2024)/Dune Part Two (2024).mkv",
+                  "opens": {}},
+        }))
+        self.assertIn("[DEFER] A video is playing from the Samba share (Dune Part Two (2024).mkv)", log)
+        self.assertNotIn("[DRY_RUN]", log)
+
+    @unittest.skipIf(os.name == "nt", "Bash script execution test requires Linux runner (CI / Ubuntu)")
+    @unittest.skipUnless(shutil.which("jq"), "jq is needed for the smbstatus --json guard")
+    def test_suspend_defers_while_any_file_is_open(self):
+        """TC-SYS-08: a PC copying a file over the share defers sleep too"""
+        media = self.test_dir / "data"
+        media.mkdir()
+        (media / "photos.zip").write_bytes(b"x")
+        log = self._run_with_fake_smbstatus(self._smb_json({
+            "k": {"service_path": str(media), "filename": "photos.zip", "opens": {}},
+        }))
+        self.assertIn("[DEFER] A file is open on the Samba share (photos.zip)", log)
+
+    @unittest.skipIf(os.name == "nt", "Bash script execution test requires Linux runner (CI / Ubuntu)")
+    def test_suspend_falls_back_to_locked_videos_without_json(self):
+        """TC-SYS-09: Samba before 4.17 (no --json): only an open video in smbstatus -L defers"""
+        idle = self._run_with_fake_smbstatus(None, "No locked files\n")
+        self.assertNotIn("[DEFER]", idle)
+        self.log_file.unlink()
+        shutil.rmtree(self.test_dir / "bin")
+        locks = "\n".join([
+            "Locked files:",
+            "Pid  User(ID)  DenyMode  Access  R/W  Oplock  SharePath  Name  Time",
+            "-------------------------------------------------------------------",
+            "100  1000  DENY_NONE  0x120089  RDONLY  LEASE(RH)  /mnt/data  "
+            "media/movies/Dune (2021)/Dune (2021).mkv   Tue Dec  2 20:54:33 2026",
+            "",
+        ])
+        log = self._run_with_fake_smbstatus(None, locks)
+        self.assertIn("[DEFER] A video is playing from the Samba share (a video file)", log)
 
 
 class TestUniversalHardwareDetection(unittest.TestCase):

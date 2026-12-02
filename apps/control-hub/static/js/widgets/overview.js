@@ -186,10 +186,19 @@ export function renderOverviewActivity() {
       cta: "Inspect",
     });
   }
-  if (state.activeSmbClients > 0) {
+  (state.smbNowPlaying || []).forEach((item) => {
+    items.push({
+      tag: "Now playing",
+      text: `${item.name} is playing ${item.title}`,
+      href: "#/system",
+      cta: "Inspect",
+    });
+  });
+  const busySmb = state.activeSmbClients - (state.idleSmbClients || 0);
+  if (busySmb > 0 && !(state.smbNowPlaying || []).length) {
     items.push({
       tag: "Samba",
-      text: `${state.activeSmbClients} active LAN share mount${state.activeSmbClients === 1 ? "" : "s"}`,
+      text: `${busySmb} device${busySmb === 1 ? "" : "s"} using the shares`,
       href: "#/system",
       cta: "Inspect",
     });
