@@ -27,6 +27,16 @@ All notable changes to this project are listed here. The format follows [Keep a 
   - the media disk projected full within 30 days.
 - The profile pack switches on Radarr's and Sonarr's **Redownload Failed** (both options), which the Download Doctor's replacements rely on. `profiles check` also reports the manual steps above.
 - **Control Hub: now playing on the TVs.** The hub reads `smbstatus --json` (Samba 4.17+) and shows each video open on the Samba share as *"Living Room TV is playing Dune Part Two (2024)"* in **Overview → Live Activity** and the System view's connections list. TV names come from the TV auto-updater (nickname, else profile name), so other devices show their IP. Share connections are grouped per device, with the number of files open, and a mapped drive with nothing open shows as idle. New sudoers line: `smbstatus --json` (`-S` stays as the fallback). `/api/storage/operations` and `/api/network/speed` gain `smb_now_playing` and `smb_open_files_supported`.
+- **Control Hub: Library Insights card and indexer scoreboard** (Apps view). From Radarr's and Sonarr's media info:
+  - dual-audio coverage, and the films without the second language;
+  - files with audio in neither the original nor the second language;
+  - files below the app's minimum size for their quality;
+  - files the TVs may not play (AV1, Dolby Vision without HDR10);
+  - oversized titles on the compact profile with the space a compact copy would free and the compact job's progress;
+  - the media disk forecast.
+
+  Rows have **Search for a better copy**. TV seasons also have **Find compact version now** and **Never compact** / **Allow compact** (Sonarr's `keep` tag). The indexer scoreboard shows grabs, import rate, downloads the Download Doctor replaced and median time to import per indexer over 30 days, and suggests Prowlarr priorities; **Apply** changes one after a confirmation. New endpoints: `GET /api/media/insights`, `POST /api/media/insights/search`, `POST /api/media/insights/compact`, `GET /api/media/indexers/scoreboard`, `POST /api/media/indexers/{id}/priority`.
+- Download Doctor: the compact job reads `compact_next` requests from the overrides files and searches a requested season on its next run.
 
 ### Changed
 - **Sleep Guard: an idle mapped share no longer keeps the server awake.** The SMB guard now defers the nightly suspend only while a file is open on a share: a TV playing a video, or a PC copying files. Directory handles don't count, so a PC with the share mapped as a drive letter, or a TV left in Nova's file browser, no longer defers sleep. Samba before 4.17 has no `--json`; there, only an open video file in `smbstatus -L` defers. Its log line names the file.

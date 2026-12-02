@@ -21,6 +21,7 @@ import { fetchNetworkOverview, setupNetworkOverview } from "./widgets/networkOve
 import { setupCurrentDownloads } from "./widgets/currentDownloads.js";
 import { fetchDownloadDoctor, setupDownloadDoctor } from "./widgets/downloadDoctor.js";
 import { fetchReleaseProfiles, setupReleaseProfiles } from "./widgets/releaseProfiles.js";
+import { fetchLibraryInsights, setupLibraryInsights } from "./widgets/libraryInsights.js";
 import { fetchBackupStatus, setBackupVisibilityCallback, setupBackupSync } from "./widgets/backupSync.js";
 import { fetchPhotosOverview, setupPhotosHub } from "./widgets/photosHub.js";
 import { fetchTvUpdaterStatus, setTvVisibilityCallback, setupTvUpdater } from "./widgets/tvUpdater.js";
@@ -154,6 +155,7 @@ async function pollMediumTelemetry() {
     fetchMediaHub(),
     fetchDownloadDoctor(),
     fetchReleaseProfiles(),
+    fetchLibraryInsights(),
     fetchAlerts(),
     fetchNetplanStatus(),
     fetchNetworkOverview(),
@@ -328,6 +330,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   setupCurrentDownloads();
   setupDownloadDoctor();
   setupReleaseProfiles();
+  setupLibraryInsights();
   setupBackupSync();
   setupPhotosHub();
   setupStorageHub();

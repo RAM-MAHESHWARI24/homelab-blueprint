@@ -386,6 +386,68 @@ class TestControlHubUiAccessibility(unittest.TestCase):
         cls.app.view_functions["media_profiles.get_profiles"] = mock_profiles
         cls.app.view_functions["media_profiles.get_titles"] = mock_titles
 
+        def mock_insights():
+            from flask import jsonify
+            film = {"kind": "movie", "profile": "1080p Compact"}
+            return jsonify({
+                "configured": True, "language": "Hindi", "compact_profile": "1080p Compact", "errors": [],
+                "generated_at": "2026-12-02T18:00:00Z", "compact_requests": {"sonarr:2:2": 1796200000},
+                "movies": {
+                    "files": 69,
+                    "coverage": {"eligible": 61, "with_both": 9, "untagged": 7, "percent": 17.0, "language": "Hindi"},
+                    "upgrade_candidates": [dict(film, id=3, title="Jaws (1975)", size_gb=9.4, audio="eng", mb_per_min=78.4)],
+                    "upgrade_candidates_total": 45,
+                    "wrong_language": [dict(film, id=8, title="Drishyam (2015)", size_gb=2.1, audio="eng", mb_per_min=21.3, original="Hindi")],
+                    "low_bitrate": [dict(film, id=9, title="A Few Good Men (1992)", size_gb=0.73, audio="untagged", mb_per_min=5.3,
+                                         quality="Bluray-720p", minimum=6.0)],
+                    "tv_incompatible": [dict(film, id=10, title="Alien (1979)", size_gb=6.0, audio="eng", mb_per_min=50.0, reason="AV1")],
+                    "oversized": [dict(film, id=3, title="Jaws (1975)", size_gb=9.4, audio="eng", mb_per_min=78.4, saving_gb=5.4, kept=False)],
+                },
+                "series": {
+                    "wrong_language": [], "tv_incompatible": [],
+                    "low_bitrate": [{"kind": "series", "id": 5, "season": 5, "title": "Friends S05", "episodes": 24, "size_gb": 1.8,
+                                     "audio": "eng", "mb_per_min": 3.5, "affected": 24, "profile": "1080p Family"}],
+                    "oversized": [
+                        {"kind": "series", "id": 2, "season": 1, "key": "sonarr:2:1", "title": "Succession S01", "episodes": 10,
+                         "size_gb": 44.5, "audio": "eng", "mb_per_min": 72.3, "saving_gb": 33.4, "kept": False, "profile": "1080p Compact",
+                         "compact": {"last_result": "would replace with pack", "last_search": "2026-12-02T09:35:01Z", "failures": 0,
+                                     "downloading": False}},
+                        {"kind": "series", "id": 2, "season": 2, "key": "sonarr:2:2", "title": "Succession S02", "episodes": 10,
+                         "size_gb": 22.0, "audio": "eng", "mb_per_min": 37.0, "saving_gb": 11.8, "kept": False, "profile": "1080p Compact",
+                         "compact": {"last_result": None, "last_search": None, "failures": 0, "downloading": False}},
+                        {"kind": "series", "id": 44, "season": 2, "key": "sonarr:44:2", "title": "Andor S02", "episodes": 12,
+                         "size_gb": 20.0, "audio": "eng", "mb_per_min": 33.5, "saving_gb": 8.9, "kept": True, "profile": "1080p Compact",
+                         "compact": {"last_result": None, "last_search": None, "failures": 0, "downloading": False}},
+                    ],
+                },
+                "space": {"reclaimable_gb": 50.6, "titles": 3, "saved_gb": 0.0, "job_state": "waiting for the next pick (every 6 hours)",
+                          "job_mode": "watch-only", "inflight": None},
+                "disk_forecast": {"ready": True, "days_until_full": 74.2, "daily_delta_gb": 2.1, "window_days": 14,
+                                  "mount": "/mnt/hdd/data", "free_gb": 290.0, "used_percent": 86.0},
+            })
+
+        def mock_scoreboard():
+            from flask import jsonify
+            row = {"apps": ["radarr"], "dead_on_arrival": 0, "dead_on_arrival_rate": 0, "enabled": True, "failing": None}
+            return jsonify({
+                "configured": True, "window_days": 30, "can_edit": True, "prowlarr_error": None, "min_finished": 5,
+                "indexers": [
+                    dict(row, indexer="LimeTorrents", grabs=20, finished=20, imported=20, import_rate=100, median_hours_to_import=0.2,
+                         prowlarr_id=3, priority=15),
+                    dict(row, indexer="1337x", grabs=47, finished=47, imported=24, import_rate=51, median_hours_to_import=0.7,
+                         prowlarr_id=4, priority=25, dead_on_arrival=2, dead_on_arrival_rate=4),
+                    dict(row, indexer="The Pirate Bay", grabs=11, finished=11, imported=11, import_rate=100, median_hours_to_import=1.9,
+                         prowlarr_id=2, priority=40, failing={"disabled_till": "2026-12-03T01:00:00Z", "since": None}),
+                ],
+                "suggestions": [
+                    {"indexer": "The Pirate Bay", "prowlarr_id": 2, "current": 40, "suggested": 25, "reason": "100% of 11 finished grabs imported"},
+                    {"indexer": "1337x", "prowlarr_id": 4, "current": 25, "suggested": 40, "reason": "51% of 47 finished grabs imported"},
+                ],
+            })
+
+        cls.app.view_functions["library_insights.get_insights"] = mock_insights
+        cls.app.view_functions["library_insights.get_scoreboard"] = mock_scoreboard
+
         def mock_photos_overview():
             from flask import jsonify
             return jsonify({
@@ -1292,6 +1354,41 @@ class TestControlHubUiAccessibility(unittest.TestCase):
                 page.wait_for_function("() => document.documentElement.dataset.theme === 'light'")
                 page.wait_for_timeout(600)
                 self._assert_axe_wcag_aa(page, f"light:apps-profiles@{width}x{height}")
+                self.assertEqual(page_errors, [])
+                self.assertEqual(console_errors, [])
+            finally:
+                context.close()
+
+    def test_library_insights_card_and_scoreboard_accessible(self) -> None:
+        """Section 9.4: coverage, space, file issues and the indexer scoreboard, every section open."""
+        for width, height in ((1366, 900), (360, 800)):
+            context, page, console_errors, page_errors, _ = self._new_authenticated_page(width, height, "#/apps")
+            try:
+                page.wait_for_selector("#library-insights-panel:not([hidden]) .doctor-stats", timeout=8000)
+                stats = page.inner_text("#insights-body")
+                for text in ("17%", "50.6 GB", "about 74 days", "9 of 54 films", "watch-only"):
+                    self.assertIn(text, stats)
+                for summary in page.query_selector_all("#insights-lists details > summary"):
+                    summary.click()
+                lists = page.inner_text("#insights-lists")
+                for text in ("Succession S01", "would replace with pack", "Requested: searched on the next hourly run",
+                             "Never compacted (tagged keep)", "Drishyam (2015)", "below the 6 MB/min minimum", "AV1",
+                             "Showing 1 of 45", "The Pirate Bay: priority 40 \u2192 25", "Paused by Prowlarr",
+                             "2 replaced by the Doctor"):
+                    self.assertIn(text, lists)
+                self.assertTrue(page.locator('button[aria-label="Find a compact version now: Succession S01"]').is_visible())
+                self.assertTrue(page.locator('button[aria-label="Allow compact replacement: Andor S02"]').is_visible())
+                self._assert_layout_and_touch_targets(page, width, f"apps-insights@{width}")
+                self._assert_axe_wcag_aa(page, f"dark:apps-insights@{width}x{height}")
+                page.click('button[aria-label="Set The Pirate Bay to priority 25"]')
+                page.wait_for_selector("#confirm-action-modal:not([hidden])", timeout=5000)
+                self.assertIn("40 becomes 25", page.inner_text("#confirm-action-modal"))
+                self._assert_axe_wcag_aa(page, f"dark:apps-insights-confirm@{width}x{height}")
+                page.keyboard.press("Escape")
+                page.click("#btn-theme-toggle")
+                page.wait_for_function("() => document.documentElement.dataset.theme === 'light'")
+                page.wait_for_timeout(600)
+                self._assert_axe_wcag_aa(page, f"light:apps-insights@{width}x{height}")
                 self.assertEqual(page_errors, [])
                 self.assertEqual(console_errors, [])
             finally:

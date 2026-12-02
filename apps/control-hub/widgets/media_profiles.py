@@ -268,10 +268,12 @@ def _history_since(app: str, event: int, days: int) -> List[Dict[str, Any]]:
 
 def indexer_report() -> Dict[str, Any]:
     """Grabs and imports per download (last 30 days), what is still queued, and Prowlarr's
-    failing indexers. Cached for 30 minutes: the alert engine ticks every minute."""
+    failing indexers. Cached for 30 minutes: the alert engine ticks every minute.
+    ``imported_at`` keeps each download's first import time (the scoreboard's grab-to-import time)."""
     def fetch():
         grabs: List[Dict[str, Any]] = []
         imported: set = set()
+        imported_at: Dict[str, str] = {}
         queued: set = set()
         for app in _apps():
             try:
@@ -280,13 +282,20 @@ def indexer_report() -> Dict[str, Any]:
                     if did:
                         grabs.append({"download_id": did, "indexer": (r.get("data") or {}).get("indexer") or "",
                                       "date": r.get("date") or "", "app": app})
-                imported |= {str(r.get("downloadId") or "").upper()
-                             for r in _history_since(app, IMPORTED, INDEXER_WINDOW_DAYS + 7)}
+                for r in _history_since(app, IMPORTED, INDEXER_WINDOW_DAYS + 7):
+                    did = str(r.get("downloadId") or "").upper()
+                    if not did:
+                        continue
+                    imported.add(did)
+                    when = str(r.get("date") or "")
+                    if when and (did not in imported_at or when < imported_at[did]):
+                        imported_at[did] = when
                 q = _arr(app, "GET", "/api/v3/queue", params={"pageSize": 1000}) or {}
                 queued |= {str(r.get("downloadId") or "").upper() for r in q.get("records") or []}
             except Exception:  # noqa: BLE001 - alerts work with whatever answered
                 continue
-        return {"grabs": grabs, "imported": imported, "queued": queued, "prowlarr": _prowlarr_failures()}
+        return {"grabs": grabs, "imported": imported, "imported_at": imported_at, "queued": queued,
+                "prowlarr": _prowlarr_failures()}
     return _cached("indexers", INDEXER_TTL, fetch)
 
 

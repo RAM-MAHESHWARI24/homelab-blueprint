@@ -5,6 +5,7 @@ A fake Sonarr; time is simulated. Standard library only.
 """
 
 import copy
+import json
 import os
 import sys
 import tempfile
@@ -210,6 +211,41 @@ class TestChoosing(Base):
         self.assertIn("waiting", status["state"])
         status, _ = self.run_job(sonarr, now=T0 + 7 * 3600)
         self.assertIn("nothing to compact", status["state"], "searched 7 hours ago: not again for 3 days")
+
+
+class TestCompactRequests(Base):
+    """"Find compact version now" on the dashboard: the hub writes compact_next to its
+    overrides file, and the next hourly run searches that season."""
+
+    def ask(self, key, at):
+        d = self.dir / dd.OVERRIDES_DIR
+        d.mkdir(exist_ok=True)
+        (d / "hub.json").write_text(json.dumps({"compact_next": {key: at}}), encoding="utf-8")
+
+    def test_request_skips_the_six_hour_wait_and_the_three_day_repeat(self):
+        sonarr = FakeSonarr([PACK])
+        status, _ = self.run_job(sonarr, now=T0, watch_days=7)
+        self.assertIn("would replace", status["state"])
+        status, _ = self.run_job(sonarr, now=T0 + 3600, watch_days=7)
+        self.assertIn("waiting for the next pick", status["state"])
+        self.ask("sonarr:2:1", T0 + 1800)
+        status, doc = self.run_job(sonarr, now=T0 + 3600, watch_days=7)
+        self.assertIn("would replace", status["state"])
+        self.assertEqual(doc.state["compact"]["titles"]["sonarr:2:1"]["last_search"], T0 + 3600)
+        status, _ = self.run_job(sonarr, now=T0 + 7200, watch_days=7)
+        self.assertIn("waiting for the next pick", status["state"], "a request is used once")
+
+    def test_request_still_waits_for_playback(self):
+        self.ask("sonarr:2:1", T0)
+        status, _ = self.run_job(FakeSonarr([PACK]), now=T0 + 60, streaming=True)
+        self.assertIn("paused", status["state"])
+
+    def test_bad_keys_are_ignored(self):
+        d = self.dir / dd.OVERRIDES_DIR
+        d.mkdir()
+        (d / "hub.json").write_text(json.dumps({"compact_next": {"radarr:1:1": T0, "sonarr:x:1": T0, "sonarr:2:1": "soon",
+                                                                 "sonarr:2:3": T0}}), encoding="utf-8")
+        self.assertEqual(dd.load_overrides(self.dir)["compact_next"], {"sonarr:2:3": T0})
 
 
 class TestImportAndVerify(Base):

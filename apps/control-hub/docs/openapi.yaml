@@ -388,6 +388,125 @@ paths:
         '200':
           description: "{configured, items: [{kind, id, title, year, profile, profile_slug, has_file}], total, counts, errors}"
 
+  /api/media/insights:
+    get:
+      summary: Library insights
+      description: >-
+        Dual-audio coverage (films in another original language that also carry the second
+        language) and the films without it, files with audio in neither the original nor the
+        second language, files below the app's own minimum size for their quality, files the
+        TVs may not play (AV1, Dolby Vision without HDR10), oversized titles on the compact
+        profile with the space a compact copy would free and the compact job's progress, and
+        the media disk forecast. Built from Radarr/Sonarr media info (`und` audio counts as
+        unknown, never wrong). Cached for 30 minutes; `refresh=1` re-reads the library.
+        Owner only.
+      tags: [Media Ingest]
+      parameters:
+        - { name: refresh, in: query, required: false, schema: { type: string, enum: ["1"] } }
+      responses:
+        '200':
+          description: >-
+            {configured, language, compact_profile, errors, generated_at, compact_requests,
+            movies: {files, coverage: {eligible, with_both, untagged, percent, language},
+            upgrade_candidates, upgrade_candidates_total, wrong_language, low_bitrate,
+            tv_incompatible, oversized}, series: {wrong_language, low_bitrate, tv_incompatible,
+            oversized}, space: {reclaimable_gb, titles, saved_gb, job_state, job_mode, inflight},
+            disk_forecast}. Series rows are one per season; oversized season rows carry `key`
+            (`sonarr:<series id>:<season>`), `kept` and `compact` {last_result, last_search,
+            failures, downloading}.
+
+  /api/media/insights/search:
+    post:
+      summary: Search for a better copy of one title
+      description: >-
+        Starts the app's own search (Radarr MoviesSearch, Sonarr SeasonSearch or SeriesSearch),
+        so the title's profile decides whether a release replaces the file. Owner only.
+      tags: [Media Ingest]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, id]
+              properties:
+                kind: { type: string, enum: [movie, series] }
+                id: { type: integer }
+                season: { type: integer, description: Series only; omitted searches the whole series }
+      responses:
+        '200': { description: "{success, app, command}" }
+        '400': { description: Bad kind or id }
+        '502': { description: Radarr/Sonarr could not be reached }
+        '503': { description: The app is not configured }
+
+  /api/media/insights/compact:
+    post:
+      summary: Find a compact version now, or never / again compact a series
+      description: >-
+        `next` asks the Download Doctor's compact job to search that season on its next hourly
+        run, skipping its 6-hour and 3-day waits (written as `compact_next` to the hub's
+        overrides file; watch-only and playback pauses still apply; a request expires after
+        7 days). `never` and `allow` add or remove Sonarr's `keep` tag, which the compact job
+        and the Doctor respect. Owner only.
+      tags: [Media Ingest]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action, series_id]
+              properties:
+                action: { type: string, enum: [next, never, allow] }
+                series_id: { type: integer }
+                season: { type: integer, description: Required for next }
+      responses:
+        '200': { description: "{success, action, ...}" }
+        '400': { description: Bad action, series or season }
+        '500': { description: The overrides file could not be written (re-run the installer) }
+        '502': { description: Sonarr could not be reached }
+
+  /api/media/indexers/scoreboard:
+    get:
+      summary: Indexer scoreboard and suggested priorities
+      description: >-
+        Per indexer over the last 30 days: grabs, finished grabs (imported, or gone without an
+        import; still-queued ones are not counted), import rate, downloads the Download Doctor
+        replaced (dead on arrival), median hours from grab to import, Prowlarr priority, and
+        whether Prowlarr has paused it. Suggestions reorder the indexers with at least 5
+        finished grabs by import rate, reusing their current priority numbers. Cached for
+        30 minutes. Owner only.
+      tags: [Media Ingest]
+      responses:
+        '200':
+          description: >-
+            {configured, window_days, can_edit, prowlarr_error, min_finished, indexers: [{indexer,
+            apps, grabs, finished, imported, import_rate, dead_on_arrival, dead_on_arrival_rate,
+            median_hours_to_import, prowlarr_id, priority, enabled, failing}], suggestions:
+            [{indexer, prowlarr_id, current, suggested, reason}]}
+
+  /api/media/indexers/{id}/priority:
+    post:
+      summary: Change one indexer's Prowlarr priority
+      description: >-
+        Reads the indexer from Prowlarr, sets `priority` (1-50, lower is tried first) and sends
+        the whole object back; Prowlarr's Full Sync passes it on to Radarr and Sonarr. The
+        dashboard asks for confirmation first. Owner only.
+      tags: [Media Ingest]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer }, description: Prowlarr indexer id }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [priority]
+              properties:
+                priority: { type: integer, minimum: 1, maximum: 50 }
+      responses:
+        '200': { description: "{success, indexer, before, priority}" }
+        '400': { description: Priority missing or out of range }
+        '404': { description: Prowlarr has no such indexer }
+        '502': { description: Prowlarr could not be reached or refused the change }
+
   /api/media/titles/{kind}/{id}/profile:
     post:
       summary: Move one title to 1080p Compact or 1080p Family

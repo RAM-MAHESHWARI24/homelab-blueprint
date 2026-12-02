@@ -553,6 +553,23 @@
           </div>
         </section>
 
+        <!-- Library insights and indexer scoreboard (media pipeline plan 9.4) -->
+        <section class="panels console-sheet" id="library-insights-panel" aria-labelledby="library-insights-heading" hidden>
+          <div class="panel panel-head-strip panel-header-wrap">
+            <div class="panel-title-group">
+              <h2 id="library-insights-heading">Library Insights</h2>
+              <span class="panel-subtitle card-summary">Reading the library&hellip;</span>
+            </div>
+            <div class="panel-actions">
+              <button type="button" id="btn-insights-refresh" class="btn-secondary">Re-scan library</button>
+            </div>
+          </div>
+          <div id="insights-body" class="doctor-body" aria-live="polite">
+            <div class="empty-state">Reading the library&hellip;</div>
+          </div>
+          <div id="insights-lists" class="doctor-body insights-lists"></div>
+        </section>
+
         <!-- Media Pipeline Operations: Indexers, Requests, Calendar & Library (Phase 3A) -->
         <section class="panels console-sheet" id="media-hub-panel">
           <div class="panel panel-head-strip panel-header-wrap">
