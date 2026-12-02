@@ -385,7 +385,10 @@ class TestSystemPowerAndHostDaemons(unittest.TestCase):
         env.pop("JELLYFIN_API_KEY", None)
         env["JELLYFIN_KEY_FILE"] = str(self.test_dir / "missing.key")
         proc = subprocess.run(["bash", str(self.suspend_script), "--dry-run"],
-                              env=env, capture_output=True, text=True, timeout=60)
+                              env=env, capture_output=True, text=True,
+                              # a dry run still runs the post-resume ping loop (up to ~90 s
+                              # where ICMP is blocked, as on GitHub runners)
+                              timeout=300)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         return self.log_file.read_text(encoding="utf-8")
 
