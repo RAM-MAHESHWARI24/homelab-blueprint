@@ -36,6 +36,8 @@ download_doctor_bp = Blueprint("download_doctor", __name__)
 
 _ID_RE = re.compile(r"^[0-9a-fA-F]{32,64}$")
 EXTEND_HOURS = 24
+_COMPACT_KEY_RE = re.compile(r"^sonarr:\d+:\d+$")
+COMPACT_REQUEST_DAYS = 7
 QUEUE_TTL = 10            # seconds: the card polls every 15 s; keep Radarr/Sonarr calls rare
 PROFILES_TTL = 3600
 LANG_BADGES = {"hindi": "HI", "english": "EN", "tamil": "TA", "telugu": "TE", "malayalam": "ML", "kannada": "KN",
@@ -87,7 +89,15 @@ def _hub_overrides() -> Dict[str, Any]:
                 extend[str(h).upper()] = float(until)
         except (TypeError, ValueError):
             continue
-    return {"protect": protect, "extend": extend}
+    # "Find compact version now" requests (library insights); the Doctor uses each once.
+    compact_next = {}
+    for key, at in (data.get("compact_next") or {}).items() if isinstance(data.get("compact_next"), dict) else []:
+        try:
+            if _COMPACT_KEY_RE.match(str(key)) and now - float(at) < COMPACT_REQUEST_DAYS * 86400:
+                compact_next[str(key)] = float(at)
+        except (TypeError, ValueError):
+            continue
+    return {"protect": protect, "extend": extend, "compact_next": compact_next}
 
 
 def _all_overrides() -> Dict[str, Any]:

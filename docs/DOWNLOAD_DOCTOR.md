@@ -91,6 +91,8 @@ Films need no special job: with the [release profiles](MEDIA_RELEASE_PROFILES.md
 
 It is watch-only in the Doctor's first week, like everything else: it logs `would_compact` with the release it would grab. To protect a series, tag it `keep` in Sonarr.
 
+The Control Hub's **Library Insights** card (Apps view) lists the oversized seasons with the space each would free and the job's last result. **Find compact version now** asks the job to search a season on its next hourly run, skipping the 6-hour and 3-day waits (playback still pauses it). **Never compact** adds the `keep` tag for you.
+
 ## Weekly space report
 
 Report only, in `status.json` under `space`:
@@ -108,7 +110,7 @@ Under `/var/lib/homelab/download-doctor/`:
 | `actions.jsonl` | One line per decision: time, app, title, reason, hours stuck, indexer, action and result. Rotated at 1 MB |
 | `state.json` | Strikes and history; survives restarts and updates |
 | `overrides.json` | Optional, written by you: `{"protect": ["<hash>"], "extend": {"<hash>": <unix time>}}` exempts a torrent, or gives it unlimited patience until a time |
-| `overrides.d/*.json` | The same format, read together with `overrides.json` (protect lists joined, the latest deadline wins). The Control Hub writes `overrides.d/control-hub.json`; the installer makes the folder writable for the hub's user (`2775 root:homelab`) |
+| `overrides.d/*.json` | The same format, read together with `overrides.json` (protect lists joined, the latest deadline wins). The Control Hub writes `overrides.d/control-hub.json`; the installer makes the folder writable for the hub's user (`2775 root:homelab`). It can also hold `"compact_next": {"sonarr:<series id>:<season>": <unix time>}`: the compact job searches that season on its next run, once per request |
 | `cron.log` | Output of the scheduled runs |
 
 ## In the Control Hub

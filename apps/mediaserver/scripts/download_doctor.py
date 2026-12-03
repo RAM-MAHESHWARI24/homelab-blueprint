@@ -116,8 +116,11 @@ def load_overrides(state_dir: Path) -> Dict[str, Any]:
     """overrides.json plus every overrides.d/*.json. The Control Hub, which cannot write the
     root-owned state folder, keeps its own file in overrides.d (group-writable, made by the
     installer). Protect lists are joined; for "give more time" the latest deadline wins.
-    Anything that isn't a torrent hash is ignored."""
-    protect, extend = set(), {}
+    Anything that isn't a torrent hash is ignored.
+
+    ``compact_next`` ({"sonarr:<series id>:<season>": requested-at epoch}) asks the compact job
+    to search that season on its next run; the newest request per season wins."""
+    protect, extend, compact_next = set(), {}, {}
     for path in [state_dir / "overrides.json"] + sorted((state_dir / OVERRIDES_DIR).glob("*.json")):
         data = read_json(path, {})
         if not isinstance(data, dict):
@@ -130,7 +133,20 @@ def load_overrides(state_dir: Path) -> Dict[str, Any]:
                 continue
             if _hex(h):
                 extend[h.upper()] = max(until, extend.get(h.upper(), 0.0))
-    return {"protect": sorted(protect), "extend": extend}
+        for key, at in (data.get("compact_next") or {}).items() if isinstance(data.get("compact_next"), dict) else []:
+            try:
+                at = float(at)
+            except (TypeError, ValueError):
+                continue
+            if _compact_key(key):
+                compact_next[key] = max(at, compact_next.get(key, 0.0))
+    return {"protect": sorted(protect), "extend": extend, "compact_next": compact_next}
+
+
+def _compact_key(value: Any) -> bool:
+    """"sonarr:<series id>:<season>", the compact job's key for one season."""
+    parts = str(value).split(":") if isinstance(value, str) else []
+    return len(parts) == 3 and parts[0] == "sonarr" and parts[1].isdigit() and parts[2].isdigit()
 
 
 def permanent_import_block(record: Dict[str, Any]) -> bool:

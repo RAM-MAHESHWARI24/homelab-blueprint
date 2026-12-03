@@ -205,7 +205,7 @@ class CompactJob:
             return status
         if self.state["inflight"]:
             status.update(self.follow())
-        elif self.d.now - self.state["last_pick"] < PICK_EVERY:
+        elif self.d.now - self.state["last_pick"] < PICK_EVERY and not self.requested():
             status["state"] = "waiting for the next pick (every 6 hours)"
         elif self.streaming():
             status["state"] = "paused: a video is playing from the share"
@@ -239,11 +239,23 @@ class CompactJob:
                                 "size": size, "title": f"{s.get('title')} S{int(season):02d}"})
         return sorted(out, key=lambda x: -x["size"])
 
+    def requested(self) -> Dict[str, float]:
+        """Seasons someone asked to compact now (the dashboard's "Find compact version now"),
+        not yet searched since the request."""
+        overrides = getattr(self.d, "overrides", None) or {}
+        titles = self.state["titles"]
+        return {k: at for k, at in (overrides.get("compact_next") or {}).items()
+                if float(at) > titles.get(k, {}).get("last_search", 0)}
+
     def pick(self) -> Dict[str, Any]:
         titles = self.state["titles"]
-        todo = [x for x in self.seasons()
-                if self.d.now - titles.get(x["key"], {}).get("last_search", 0) >= SEARCH_REPEAT
-                and self.d.now >= titles.get(x["key"], {}).get("retry_after", 0)]
+        asked = self.requested()
+        seasons = self.seasons()
+        todo = [x for x in seasons if x["key"] in asked]   # a request skips the 3-day and retry waits
+        todo += [x for x in seasons
+                 if x["key"] not in asked
+                 and self.d.now - titles.get(x["key"], {}).get("last_search", 0) >= SEARCH_REPEAT
+                 and self.d.now >= titles.get(x["key"], {}).get("retry_after", 0)]
         if not todo:
             return {"state": "nothing to compact right now"}
         t = todo[0]

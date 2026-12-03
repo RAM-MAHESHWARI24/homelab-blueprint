@@ -54,6 +54,16 @@ Control Hub is organized into modular Python backend widgets (`widgets/`) and ma
 
 **Release Profiles card** (`widgets/media_profiles.py`). It shows the media module's profile pack: its version, the release choices (second language, default profile, codecs, seeding, stuck downloads) and the last re-apply. It also lists drift in two groups: differences **Re-apply** fixes, and items that need a manual step, each with the step (old profiles, a blackhole download client, a profile whose minimum score cannot be reached). The data comes from `status.json` (`MEDIA_PROFILES_STATUS_FILE`), written by a 30-minute root cron job. **Check now** and **Re-apply** run the root helper `homelab-media-profiles` (`MEDIA_PROFILES_HELPER`) through sudo. **Change release preferences** saves through `homelab-config-apply` and then re-applies; a new default profile also becomes Seerr's default. **Move to 1080p Family** (or back to Compact) appears on app-owned downloads, on the wanted list and in the card's title search. It changes the title's profile with the hub's Radarr/Sonarr key and starts a search. Guide: [release profiles](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/blob/main/docs/MEDIA_RELEASE_PROFILES.md#drift-checks-in-the-control-hub).
 
+**Library Insights card** (`widgets/library_insights.py`, `core/library_insights.py`). It reads Radarr's and Sonarr's media info and shows:
+* dual-audio coverage: films in another language that also have the second language, and the ones that don't;
+* files with audio in neither the original nor the second language (untagged `und` audio is unknown, not wrong);
+* files below the app's own minimum size for their quality;
+* files the TVs may not play (AV1, Dolby Vision without HDR10);
+* oversized titles on the compact profile, the space a compact copy would free and the Download Doctor's compact progress;
+* the media disk forecast.
+
+Each row has **Search for a better copy** (the app's own search). TV seasons also have **Find compact version now** (the compact job searches it on its next hourly run) and **Never compact** / **Allow compact** (Sonarr's `keep` tag). The **indexer scoreboard** shows each indexer's grabs, import rate, downloads the Doctor replaced and median time to import over 30 days, and suggests Prowlarr priorities; **Apply** changes one after a confirmation. Results are cached for 30 minutes; **Re-scan library** reads the library again.
+
 **Media keys.** The media views (calendar, wanted list, Seerr requests, recently added) and the Sleep Guard's Jellyfin check need the apps' API keys. The installer writes them as `radarr.key`, `sonarr.key`, `seerr.key` and `jellyfin.key` in `/etc/homelab` (0640 root:homelab) with `apps/mediaserver/scripts/wire_arr.py hub-keys`, and the hub reads them at start; a `RADARR_API_KEY` (or `SONARR_`, `SEERR_`, `JELLYFIN_`) in the environment wins over the file. After running `hub-keys` by hand, restart `control-hub.service`.
 
 ### 4. 📸 Immich & Noodle Backup Monitor (`widgets/backup_sync.py`)

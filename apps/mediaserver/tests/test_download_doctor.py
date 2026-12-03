@@ -352,7 +352,7 @@ class TestHubIntegration(Base):
         (self.dir / "overrides.d").mkdir()
         (self.dir / "overrides.d" / "x.json").write_text('{"protect": ["../etc", 5], "extend": {"aa": "soon"}}', encoding="utf-8")
         (self.dir / "overrides.d" / "y.json").write_text("not json", encoding="utf-8")
-        self.assertEqual(dd.load_overrides(self.dir), {"protect": [], "extend": {}})
+        self.assertEqual(dd.load_overrides(self.dir), {"protect": [], "extend": {}, "compact_next": {}})
 
     def test_recent_replacements_with_outcome(self):
         qbit = FakeQbit([torrent("aa", state="metaDL")])
