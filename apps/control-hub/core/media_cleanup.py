@@ -107,32 +107,38 @@ class ResumeIndex:
         for video, info in resume.items():
             self.by_dir.setdefault(str(Path(video).parent), []).append(info)
 
+    @staticmethod
+    def _pick(infos: List[Dict[str, Any]], minutes: float) -> Optional[Dict[str, Any]]:
+        """A watched resume, carrying the latest play of any kind: someone who started the film
+        again last week is still on it, so its age counts from then."""
+        hits = [i for i in infos if watched(i, minutes)]
+        if not hits:
+            return None
+        best = max(hits, key=lambda i: i.get("played_at") or 0)
+        return dict(best, played_at=max(i.get("played_at") or 0 for i in infos) or best.get("played_at"))
+
     def movie(self, path: Optional[str], minutes: float) -> Optional[Dict[str, Any]]:
-        """The latest watched resume in the film's folder, if any."""
+        """A watched resume in the film's folder, if any (see _pick for the play date)."""
         if not path:
             return None
-        hits = [i for i in self.by_dir.get(str(Path(path).parent), []) if watched(i, minutes)]
-        return max(hits, key=lambda i: i.get("played_at") or 0) if hits else None
+        return self._pick(self.by_dir.get(str(Path(path).parent), []), minutes)
 
     def episode(self, path: Optional[str], series_root: Optional[str], minutes: float) -> Optional[Dict[str, Any]]:
         if not path:
             return None
         exact = self.exact.get(path)
-        if watched(exact, minutes):
-            return exact
+        infos = [exact] if exact else []
         m = EPISODE_RE.search(Path(path).name)
-        if not (m and series_root):
-            return None
-        want = (int(m.group(1)), int(m.group(2)))
-        root = str(Path(series_root))
-        hits = []
-        for video, info in self.items:
-            if not video.startswith(root):
-                continue
-            e = EPISODE_RE.search(Path(video).name)
-            if e and (int(e.group(1)), int(e.group(2))) == want and watched(info, minutes):
-                hits.append(info)
-        return max(hits, key=lambda i: i.get("played_at") or 0) if hits else None
+        if m and series_root:
+            want = (int(m.group(1)), int(m.group(2)))
+            root = str(Path(series_root))
+            for video, info in self.items:
+                if video == path or not video.startswith(root):
+                    continue
+                e = EPISODE_RE.search(Path(video).name)
+                if e and (int(e.group(1)), int(e.group(2))) == want:
+                    infos.append(info)
+        return self._pick(infos, minutes)
 
 
 def _gb(size: float) -> float:

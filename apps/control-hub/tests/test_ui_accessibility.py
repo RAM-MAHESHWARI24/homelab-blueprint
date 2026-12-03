@@ -1507,6 +1507,9 @@ class TestControlHubUiAccessibility(unittest.TestCase):
                 stats = page.inner_text("#requests-body")
                 for text in ("Open requests", "9.4 GB"):
                     self.assertIn(text, stats)
+                # A zero count shows as 0, not blank (escapeHtml used to drop every falsy value)
+                self.assertEqual(page.evaluate("import('/js/shared/formatters.js').then((m) => [m.escapeHtml(0), m.escapeHtml(null), m.escapeHtml(undefined)])"),
+                                 ["0", "", ""])
                 lists = page.inner_text("#requests-lists")
                 for text in ("Heat (1995)", "42.5%", "Tumbbad (2018)", "Waiting for approval", "Not out yet",
                              "expected 2027-01-15", "Requested by Maa"):

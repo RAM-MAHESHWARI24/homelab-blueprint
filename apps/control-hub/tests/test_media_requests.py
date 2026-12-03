@@ -159,8 +159,15 @@ class TestResume(unittest.TestCase):
                   self._movie(2, "Heat (1995)", "Heat.mkv", 200),
                   self._movie(3, "Dune (2021)", "Dune.2021.1080p.mkv", 45, tags=[9])]
         rows = mc.suggest_movies(movies, resume, str(self.root), {9}, NOW, parse_ts)
-        self.assertEqual([(r["id"], r["watched_days"], r["size_gb"]) for r in rows], [(1, 40, 4.0)])
+        # Age counts from the latest play in the folder (the new file opened a day later)
+        self.assertEqual([(r["id"], r["watched_days"], r["size_gb"]) for r in rows], [(1, 39, 4.0)])
         self.assertEqual(mc.suggest_movies(movies[:1], resume, str(self.root), set(), NOW, parse_ts, min_days=50), [])
+        rewatch = self.media / "movies" / "Jaws (1975)"
+        write_resume(rewatch, "Jaws.mkv", -2, NOW - 60 * DAY)
+        write_resume(rewatch, "Jaws.4k.mkv", 20 * 60000, NOW - 5 * DAY, n=1)  # started again last week
+        jaws = [self._movie(4, "Jaws (1975)", "Jaws.mkv", 90)]
+        self.assertEqual(mc.suggest_movies(jaws, mc.scan_resume_files(self.media), str(self.root), set(), NOW, parse_ts), [],
+                         "someone is watching it again")
         young = [self._movie(1, "Dune (2021)", "Dune.2021.1080p.mkv", 10)]
         self.assertEqual(mc.suggest_movies(young, resume, str(self.root), set(), NOW, parse_ts), [], "imported 10 days ago")
 
@@ -181,11 +188,12 @@ class TestResume(unittest.TestCase):
         rows = mc.suggest_seasons(series, files, resume, str(self.root), set(), NOW, parse_ts)
         self.assertEqual([(r["title"], r["files"]) for r in rows], [("Office S06", 2)])
         write_resume(show / "Season 7", "Office - S07E02 - x.mkv", -2, NOW - 31 * DAY)
+        write_resume(show / "Season 6", "Office - S06E01 - y.mkv", 60000, NOW - 2 * DAY, n=1)  # S06E01 again, 2 days ago
         rows = mc.suggest_seasons(series, files, mc.scan_resume_files(self.media), str(self.root), set(), NOW, parse_ts)
-        self.assertEqual([r["title"] for r in rows], ["Office S06", "Office S07"])
-        self.assertEqual(rows[1]["watched_days"], 31)
+        self.assertEqual([r["title"] for r in rows], ["Office S07"], "S06 was opened again 2 days ago")
+        self.assertEqual(rows[0]["watched_days"], 31)
         summary = mc.summarize(rows)
-        self.assertEqual((summary["count"], summary["total_gb"]), (2, 4.0))
+        self.assertEqual((summary["count"], summary["total_gb"]), (1, 2.0))
 
 
 class TestWidget(unittest.TestCase):
