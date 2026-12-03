@@ -1550,6 +1550,114 @@ paths:
             languages, indexer, message}], health: [{app, level, source, message}],
             attention: [{app, download_id, title, episodes, state, message}], errors, generated_at}
 
+  /api/media/tracker:
+    get:
+      summary: Request tracker (plan section 9.7)
+      description: >
+        Each Seerr request with its stage, open ones first: downloading, searching, waiting,
+        failed, partly_ready, upcoming, then ready and declined for 7 days after the media became
+        available. Titles and live state come from Radarr and Sonarr. At most 25 rows. Cached for
+        2 minutes; `?refresh=1` skips the cache. Admin only.
+      tags: [Media Ingest]
+      parameters:
+        - in: query
+          name: refresh
+          schema: { type: string, enum: ["1"] }
+      responses:
+        '200':
+          description: >
+            {configured, items: [{id, kind, app, app_id, title, seasons, stage, detail, progress,
+            app_state, requested_by, requested_at}], counts, errors, generated_at}
+
+  /api/media/tracker/{req_id}/why:
+    post:
+      summary: Why a request is not downloading
+      description: >
+        Runs the app's interactive search (`GET /api/v3/release`, never grabs; up to two minutes)
+        for a request on the tracker and groups the rejection reasons. No download URLs are
+        returned.
+      tags: [Media Ingest]
+      parameters:
+        - in: path
+          name: req_id
+          required: true
+          schema: { type: integer }
+      responses:
+        '200':
+          description: "{success, id, title, candidates, acceptable, reasons: [{reason, count}], summary, best}"
+        '404':
+          description: The request is not on the tracker
+        '409':
+          description: The request is not in Radarr or Sonarr yet
+        '502':
+          description: The search did not finish
+
+  /api/media/cleanup:
+    get:
+      summary: Cleanup suggestions (plan section 9.7)
+      description: >
+        Films and whole seasons watched to the end (Nova Video Player resume files on the share)
+        more than `min_days` (30) ago, imported at least as long ago, and not tagged `keep`;
+        largest first. Cached for 30 minutes; `?refresh=1` skips the cache. Admin only.
+      tags: [Media Ingest]
+      parameters:
+        - in: query
+          name: refresh
+          schema: { type: string, enum: ["1"] }
+      responses:
+        '200':
+          description: >
+            {configured, min_days, items: [{kind, id, season, title, files, size_gb, watched_days,
+            watched_on, played_at}], count, total_gb, resume_files, recycle_bins: {radarr|sonarr:
+            {path, days}}, errors, generated_at}
+
+  /api/media/cleanup/delete:
+    post:
+      summary: Delete a suggested title through Radarr or Sonarr
+      description: >
+        Only an item on the current cleanup list. Unmonitors the film (or the season) and then
+        deletes its files through the app, so they go to the app's recycle bin and are not
+        downloaded again.
+      tags: [Media Ingest]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, id]
+              properties:
+                kind: { type: string, enum: [movie, series] }
+                id: { type: integer }
+                season: { type: integer }
+      responses:
+        '200':
+          description: "{success, title, files, size_gb, message}"
+        '404':
+          description: Not on the cleanup list
+        '502':
+          description: The app did not delete it
+
+  /api/media/cleanup/keep:
+    post:
+      summary: Tag a title keep (never suggested for cleanup, never compacted)
+      tags: [Media Ingest]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, id]
+              properties:
+                kind: { type: string, enum: [movie, series] }
+                id: { type: integer }
+      responses:
+        '200':
+          description: "{success, kind, id, message}"
+        '400':
+          description: Invalid kind or id
+
   /api/media/overview:
     get:
       summary: Media pipeline overview (Seerr requests, 7-day *Arr calendar, missing items, Jellyfin recent)

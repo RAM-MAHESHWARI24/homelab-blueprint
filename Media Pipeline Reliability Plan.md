@@ -63,7 +63,7 @@ Update this table when a phase lands.
 | 0 | Manual fixes on the live server ([section 11](#11-rollout-plan)) | Done 2026-11-28 (steps 1–9, 11–12 applied by an agent with approval; see the [Phase 0 record](#phase-0-record-applied-2026-11-28)). The owner still does steps 10 and 11 on the TVs (Nova). 2-hour check pending | `docs/phase0-live-fixes` |
 | 1 | Profile pack replacing Recyclarr, plus the Setup Wizard step | Done 2026-11-28: merged with revision 4 and the untagged-language fix, deployed and migrated on the live server by an agent with the owner's approval (live record in the [notes](#phase-1-implementation-notes)) | `feat/mediaserver-profile-pack`, [PR #89](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/89) |
 | 2 | Download Doctor: stuck downloads, compact replacement, sweeps | Split in two. Done 2026-11-29. **2a** (stuck downloads, daily sweep, monthly prune) and **2b** (compact replacement and space report; Appendix K items 4 and 5 confirmed live) are merged and deployed. Watch-only on the live server until 2026-12-05; the gate's first real compact replacement (*Succession* S01) follows | `feat/download-doctor`, [PR #93](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/93); `feat/compact-replacement`, [PR #94](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/94) |
-| 3 | Control Hub (seven PRs) | In progress. PR 1 (media keys, deletes through the apps, download names and health; section 9.1, D3, D4, D6) and PR 2 (unified queue and Doctor card, section 9.2): merged and deployed 2026-11-29 ([notes](#phase-3-implementation-notes)). PR 3 (release profiles card, drift checks, the per-title Family switch and the alert rules; sections 9.3 and 9.8): merged and deployed 2026-11-29. The only open item is the Usenet Blackhole clients (D11), shown on the card as a manual step (still open on 2026-12-02). PR 4 (now playing on the TVs and the Sleep Guard open-file check; section 9.5, D5): merged and deployed 2026-12-03 ([notes](#phase-3-implementation-notes)). PR 5 (library insights and the indexer scoreboard; section 9.4): merged and deployed 2026-12-03. PR 6 (activity feed and family notifications; section 9.6): in review on `feat/hub-activity-feed`. Next: PR 7, the request tracker and cleanup suggestions (section 9.7) | [PR #95](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/95), [PR #96](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/96), [PR #98](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/98), [PR #100](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/100), [PR #101](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/101) |
+| 3 | Control Hub (seven PRs) | In progress. PR 1 (media keys, deletes through the apps, download names and health; section 9.1, D3, D4, D6) and PR 2 (unified queue and Doctor card, section 9.2): merged and deployed 2026-11-29 ([notes](#phase-3-implementation-notes)). PR 3 (release profiles card, drift checks, the per-title Family switch and the alert rules; sections 9.3 and 9.8): merged and deployed 2026-11-29. The only open item is the Usenet Blackhole clients (D11), shown on the card as a manual step (still open on 2026-12-02). PR 4 (now playing on the TVs and the Sleep Guard open-file check; section 9.5, D5): merged and deployed 2026-12-03 ([notes](#phase-3-implementation-notes)). PR 5 (library insights and the indexer scoreboard; section 9.4): merged and deployed 2026-12-03. PR 6 (activity feed and family notifications; section 9.6): merged and deployed 2026-12-03. PR 7 (request tracker and cleanup suggestions; section 9.7): in review on `feat/hub-requests-cleanup` | [PR #95](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/95), [PR #96](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/96), [PR #98](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/98), [PR #100](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/100), [PR #101](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/101), [PR #102](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/102) |
 | 4 | Housekeeping | Not started | — |
 
 ### What to read for each phase
@@ -306,6 +306,16 @@ What changed from the plan while implementing Phase 1, and what was found. Secti
 ### Phase 3 implementation notes
 
 What was built is recorded under [section 9.1](#91-switch-on-whats-already-built-quick-win) (PR 1, [#95](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/95)), [section 9.2](#92-unified-queue-with-the-download-doctor) (PR 2, [#96](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/96)), and sections [9.3](#93-release-profiles-card) and [9.8](#98-new-alert-rules) (PR 3, `feat/hub-profiles-alerts`).
+
+**PR 6 live deploy (2026-12-03, by an agent with the owner's approval).** [#102](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/102) was merged with all 17 CI checks green. It needs no sudoers, host-script or cron change. The steps on the server:
+1. **Backup** in a `0700` folder in the server user's home: the previous checkout commit (`57fcc0c`) and the hub's alert settings (`alerts.json`), whose schema gains the `family` block.
+2. **Checkout:** pulled to `develop` at `7f4b636` (the tree was clean).
+3. `control-hub.service` restarted.
+
+**Checks after the deploy:**
+- The 17 endpoints in [AGENTS.md](AGENTS.md) §4.1, the media endpoints and `/api/media/activity` all returned HTTP 200, and the journal shows no errors (and no family collector error).
+- **Feed:** both apps' "Allowed Hosts is not configured" warnings (D13) are listed first. There was no Radarr or Sonarr history in the last three days, so *Recent downloads* was empty. Family notifications are off until the owner sets a topic.
+- **Playwright + axe-core against the live dashboard:** all five views, dark and light themes, at 1366 and 360 px. No critical or serious violations, no horizontal overflow and no console errors. The first uncached load of the feed took a few seconds; it then shows from the cache.
 
 **PR 5 live deploy (2026-12-03, by an agent with the owner's approval).** [#101](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/101) was rebased onto #100 and merged with all 17 CI checks green. It needs no sudoers or host-script change: every Download Doctor cron job runs `download_doctor.py` from the checkout. The steps on the server:
 1. **Backup** in a `0700` folder in the server user's home: the previous checkout commit (`f2d40e0`) and the Doctor's `overrides.d`.
@@ -1237,6 +1247,29 @@ Season packs are one line. Downloads waiting for a manual import (`importPending
 - **Request tracker.** For each Seerr request, show the pipeline stage: requested → searching → downloading (with health) → imported. When nothing passes the filters, show the **top rejection reasons** from an interactive search ("all 12 candidates below minimum seeders", "profile minimum score unreachable").
 - **Cleanup suggestions.** With 86% used, suggest titles that are watched (from Nova resume files or a manual "watched" mark), older than N days and not protected. The user confirms every deletion, which goes through Radarr/Sonarr and lands in the recycle bin.
 
+**Implemented (Phase 3, seventh PR).** A **Requests & Cleanup** card on the Apps view.
+
+**Tracker** (`GET /api/media/tracker`, cached 2 minutes). Seerr's request records carry no titles: `media.externalServiceId` is the Radarr movie id or the Sonarr series id, so the title, the queue and the live state come from the apps. The stages, open ones first:
+- *downloading*, with progress, or *needs attention* with the app's message;
+- *searching*: in the app and monitored, but no release has passed the profile (or the title is not monitored, or not in the app yet);
+- *waiting* for approval in Seerr, and *failed* when Seerr could not add it;
+- *partly ready* (some seasons);
+- *not out yet*: Radarr's `isAvailable` is false (with the expected digital or physical date), or Sonarr's series `status` is `upcoming`;
+- *ready* and *declined*, kept for 7 days after Seerr's `media.mediaAddedAt` (Seerr touches `updatedAt` on every availability sync, so that field kept old requests on the list).
+
+**Why isn't it downloading?** (`POST /api/media/tracker/{id}/why`) runs the app's interactive search (`GET /api/v3/release`, which never grabs; up to two minutes) and groups the rejections with the numbers taken out: *"All 12 releases were rejected: not enough seeders (9), …"*. If a release passes, it says so and offers **Search now**. Only the summary, the reason counts and the best release's title, seeders, size and indexer leave the hub, never download URLs.
+
+**Cleanup** (`GET /api/media/cleanup`, cached 30 minutes). Watched state comes from Nova's resume files only; there is no manual "watched" mark (the **Keep** button covers the opposite case). The rules:
+- a film counts as watched when any resume file in its folder says so (`last_position` −2, or at least 90% of the runtime). After an upgrade, Nova's finished resume file still names the old file;
+- an episode is watched when its own resume file says so, or one with the same SxxEyy anywhere under the series folder does;
+- a season is suggested only when every file in it is watched; specials (season 0) never are;
+- the last play and the newest import must both be at least 30 days old, and titles tagged `keep` are never listed;
+- the recycle bin is skipped when scanning.
+
+**Delete** works only on an item on the current list. The user confirms it first. Radarr unmonitors the film and then deletes its file; Sonarr unmonitors the season and then deletes its files in bulk. So the files go to the apps' recycle bin (the message says for how long), and nothing is downloaded again. **Keep** tags the title `keep` in the app, which also keeps it out of compact replacement.
+
+**Live check, 2026-12-03 (read-only).** Seerr held 50 requests. The first run listed unreleased films as *searching* and kept long-completed requests, which led to the *not out yet* stage and the switch to `mediaAddedAt`. There were 27 resume entries, 9 of them finished. The first run also missed films that were watched and then upgraded, which led to the folder and SxxEyy matching. The list is empty today, and that is right: *The Office* S06 is 8 of 20 episodes watched, and the finished films were played recently or replaced within 30 days.
+
 ### 9.8 New alert rules
 
 | Rule | Severity | Fires when |
@@ -1401,7 +1434,7 @@ Applied by an agent through the APIs with the owner's approval. [Appendix F](#ap
 4. Now playing on the TVs, with the Sleep Guard open-file check (section 9.5, D5).
 5. Library insights and indexer scoreboard (section 9.4).
 6. Activity feed and family notifications (section 9.6).
-7. Request tracker and cleanup suggestions (section 9.7). Split from PR 6 to keep each PR reviewable. "Watched" comes from Nova's resume files: `last_position` is `-2` when a file was played to the end (seen live on 2026-12-03).
+7. Request tracker and cleanup suggestions (section 9.7), `feat/hub-requests-cleanup`. Split from PR 6 to keep each PR reviewable. "Watched" comes from Nova's resume files: `last_position` is `-2` when a file was played to the end (seen live on 2026-12-03).
 
 Each PR runs the Control Hub unit, Playwright and axe-core suites and updates the OpenAPI file.
 

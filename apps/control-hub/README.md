@@ -88,6 +88,13 @@ Each row has **Search for a better copy** (the app's own search). TV seasons als
 * **Overview → Live Activity** lists downloads that need a manual import and the warnings Radarr and Sonarr report, then **Recent downloads** from the last 48 hours: one line per download (a season pack is one line) with its latest state (*Ready to watch*, *Replaced* for upgrades and compact replacements, *Downloading*, *Failed* with the reason), audio languages and quality.
 * Read from the apps' own history every minute (`GET /api/media/activity`, cached 60 s), so nothing has to be set up inside Radarr or Sonarr and nothing is lost while the hub restarts. Download URLs (which carry Prowlarr's API key) and file paths never leave the hub.
 
+### 4d. 📋 Requests & Cleanup (`widgets/media_requests.py`, `core/media_requests.py`, `core/media_cleanup.py`)
+* **Apps → Requests & Cleanup** shows each Seerr request's stage: *Downloading* (with progress, or what needs attention), *Searching*, *Waiting for approval*, *Not out yet* (unreleased films, shows not aired), *Partly ready*, then *Ready to watch* for 7 days.
+* **Why isn't it downloading?** runs Radarr's or Sonarr's own search (it never grabs; up to two minutes) and lists why every release was rejected, e.g. *not enough seeders (9)*. **Search now** asks the app to search again.
+* **Watched and can go** lists films and whole seasons played to the end on the TVs more than 30 days ago (from Nova Video Player's resume files on the share), largest first. Titles tagged `keep` are never listed.
+* **Delete** (after a confirmation) unmonitors the title in Radarr or Sonarr and deletes its files through the app, so they go to the app's recycle bin and are not downloaded again. Only titles on the list can be deleted. **Keep** tags the title `keep`.
+* Endpoints: `GET /api/media/tracker` (cached 2 min), `POST /api/media/tracker/<id>/why`, `GET /api/media/cleanup` (cached 30 min), `POST /api/media/cleanup/delete`, `POST /api/media/cleanup/keep`. Admin only. Needs `SEERR_URL`/`SEERR_API_KEY` for the tracker and `HDD_DATA` for the resume files.
+
 ### 5. 📊 System Vitals & Hardware Gauges (`widgets/system_vitals.py`)
 * Real-time CPU load, memory utilization, swap headroom, and thermal temperatures.
 * **Universal Hardware Detection:** Dynamically probes host CPU model name, thread count, physical RAM, and storage mount headroom without hardcoded hardware assumptions.

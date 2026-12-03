@@ -35,7 +35,7 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="css/style.css?v=46" />
+  <link rel="stylesheet" href="css/style.css?v=47" />
 </head>
 <body>
   <a href="#main-content" class="skip-link">Skip to main content</a>
@@ -568,6 +568,22 @@
             <div class="empty-state">Reading the library&hellip;</div>
           </div>
           <div id="insights-lists" class="doctor-body insights-lists"></div>
+        </section>
+
+        <section class="panels console-sheet" id="requests-cleanup-panel" aria-labelledby="requests-cleanup-heading" hidden>
+          <div class="panel panel-head-strip panel-header-wrap">
+            <div class="panel-title-group">
+              <h2 id="requests-cleanup-heading">Requests &amp; Cleanup</h2>
+              <span class="panel-subtitle card-summary">Checking requests&hellip;</span>
+            </div>
+            <div class="panel-actions">
+              <button type="button" id="btn-requests-refresh" class="btn-secondary">Refresh</button>
+            </div>
+          </div>
+          <div id="requests-body" class="doctor-body" aria-live="polite">
+            <div class="empty-state">Checking requests&hellip;</div>
+          </div>
+          <div id="requests-lists" class="doctor-body insights-lists"></div>
         </section>
 
         <!-- Media Pipeline Operations: Indexers, Requests, Calendar & Library (Phase 3A) -->
@@ -2458,6 +2474,6 @@
   </div>
 
   <script src="/js/auth.js?v=6"></script>
-  <script type="module" src="/js/app.js?v=46"></script>
+  <script type="module" src="/js/app.js?v=47"></script>
 </body>
 </html>

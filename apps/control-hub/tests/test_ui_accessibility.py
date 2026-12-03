@@ -480,6 +480,41 @@ class TestControlHubUiAccessibility(unittest.TestCase):
 
         cls.app.view_functions["media_activity.media_activity"] = mock_media_activity
 
+        def mock_tracker():
+            from flask import jsonify
+            row = {"kind": "movie", "app": "radarr", "seasons": [], "requested_by": "Maa", "requested_at": "2026-11-30T10:00:00Z"}
+            return jsonify({"configured": True, "errors": [], "items": [
+                dict(row, id=3, app_id=9, title="Heat (1995)", stage="downloading", progress=42.5, detail="Downloading"),
+                dict(row, id=4, app_id=12, title="Tumbbad (2018)", stage="searching", detail="No release has passed the profile yet"),
+                dict(row, id=5, app_id=None, title="Laapataa Ladies (2024)", stage="waiting", detail="Waiting for approval in Seerr"),
+                dict(row, id=6, app_id=14, title="Dhurandhar (2025)", stage="upcoming",
+                     detail="Not released yet (expected 2027-01-15); Radarr searches then"),
+                dict(row, id=7, app_id=15, kind="series", app="sonarr", seasons=[2], title="Panchayat S02", stage="ready",
+                     detail="Ready to watch"),
+            ]})
+
+        def mock_tracker_why(req_id):
+            from flask import jsonify
+            return jsonify({"success": True, "candidates": 12, "acceptable": 0, "best": None,
+                            "reasons": [{"reason": "Not enough seeders", "count": 9},
+                                        {"reason": "Custom Formats score is below minimum", "count": 3}],
+                            "summary": "All 12 releases were rejected: not enough seeders (9), custom formats score is below minimum (3)."})
+
+        def mock_cleanup():
+            from flask import jsonify
+            return jsonify({"configured": True, "errors": [], "min_days": 30, "resume_files": 27, "count": 2, "total_gb": 9.4,
+                            "recycle_bins": {"radarr": {"path": "/data/media/.recycle", "days": 7},
+                                             "sonarr": {"path": "/data/media/.recycle", "days": 7}},
+                            "items": [
+                                {"kind": "movie", "id": 1, "season": None, "title": "Dune (2021)", "files": 1, "size_gb": 5.4,
+                                 "watched_days": 40, "watched_on": "24 Oct", "played_at": 0},
+                                {"kind": "series", "id": 5, "season": 6, "title": "The Office S06", "files": 20, "size_gb": 4.0,
+                                 "watched_days": 33, "watched_on": "31 Oct", "played_at": 0}]})
+
+        cls.app.view_functions["media_requests.get_tracker"] = mock_tracker
+        cls.app.view_functions["media_requests.why_not_downloading"] = mock_tracker_why
+        cls.app.view_functions["media_requests.get_cleanup"] = mock_cleanup
+
         def mock_photos_overview():
             from flask import jsonify
             return jsonify({
@@ -1446,6 +1481,7 @@ class TestControlHubUiAccessibility(unittest.TestCase):
                 self.assertTrue(page.locator('button[aria-label="Find a compact version now: Succession S01"]').is_visible())
                 self.assertTrue(page.locator('button[aria-label="Allow compact replacement: Andor S02"]').is_visible())
                 self._assert_layout_and_touch_targets(page, width, f"apps-insights@{width}")
+                page.evaluate("window.scrollTo(0, 0)")  # nothing under the sticky header
                 self._assert_axe_wcag_aa(page, f"dark:apps-insights@{width}x{height}")
                 page.click('button[aria-label="Set The Pirate Bay to priority 25"]')
                 page.wait_for_selector("#confirm-action-modal:not([hidden])", timeout=5000)
@@ -1455,7 +1491,46 @@ class TestControlHubUiAccessibility(unittest.TestCase):
                 page.click("#btn-theme-toggle")
                 page.wait_for_function("() => document.documentElement.dataset.theme === 'light'")
                 page.wait_for_timeout(600)
+                page.evaluate("window.scrollTo(0, 0)")  # nothing under the sticky header
                 self._assert_axe_wcag_aa(page, f"light:apps-insights@{width}x{height}")
+                self.assertEqual(page_errors, [])
+                self.assertEqual(console_errors, [])
+            finally:
+                context.close()
+
+    def test_requests_and_cleanup_card_accessible(self) -> None:
+        """Section 9.7: request stages, the "why isn't it downloading?" answer, and watched titles to delete."""
+        for width, height in ((1366, 900), (360, 800)):
+            context, page, console_errors, page_errors, _ = self._new_authenticated_page(width, height, "#/apps")
+            try:
+                page.wait_for_selector("#requests-cleanup-panel:not([hidden]) .doctor-stats", timeout=8000)
+                stats = page.inner_text("#requests-body")
+                for text in ("Open requests", "9.4 GB"):
+                    self.assertIn(text, stats)
+                lists = page.inner_text("#requests-lists")
+                for text in ("Heat (1995)", "42.5%", "Tumbbad (2018)", "Waiting for approval", "Not out yet",
+                             "expected 2027-01-15", "Requested by Maa"):
+                    self.assertIn(text, lists)
+                page.click("button[aria-label=\"Why isn't it downloading: Tumbbad (2018)\"]")
+                page.wait_for_selector("#requests-lists .request-reasons", timeout=5000)
+                self.assertIn("Not enough seeders (9)", page.inner_text("#requests-lists"))
+                page.click('#requests-lists details[data-section="cleanup"] > summary')
+                lists = page.inner_text("#requests-lists")
+                for text in ("Dune (2021)", "The Office S06", "20 files", "33 days ago", "removed after 7 days"):
+                    self.assertIn(text, lists)
+                self._assert_layout_and_touch_targets(page, width, f"apps-requests@{width}")
+                page.evaluate("window.scrollTo(0, 0)")  # nothing under the sticky header
+                self._assert_axe_wcag_aa(page, f"dark:apps-requests@{width}x{height}")
+                page.click('button[aria-label="Delete: The Office S06"]')
+                page.wait_for_selector("#confirm-action-modal:not([hidden])", timeout=5000)
+                self.assertIn("Sonarr stops monitoring it", page.inner_text("#confirm-action-modal"))
+                self._assert_axe_wcag_aa(page, f"dark:apps-requests-confirm@{width}x{height}")
+                page.keyboard.press("Escape")
+                page.click("#btn-theme-toggle")
+                page.wait_for_function("() => document.documentElement.dataset.theme === 'light'")
+                page.wait_for_timeout(600)
+                page.evaluate("window.scrollTo(0, 0)")  # nothing under the sticky header
+                self._assert_axe_wcag_aa(page, f"light:apps-requests@{width}x{height}")
                 self.assertEqual(page_errors, [])
                 self.assertEqual(console_errors, [])
             finally:
