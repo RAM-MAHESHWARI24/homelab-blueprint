@@ -88,7 +88,9 @@ SMB_VIDEO_RE='\.(mkv|mp4|m4v|avi|mov|ts|m2ts|mts|webm|wmv|mpg|mpeg|vob|iso|flv)'
 if command -v smbstatus >/dev/null 2>&1; then
     SMB_OPEN_FILE=""
     SMB_JSON="$(smbstatus --json 2>/dev/null || true)"
-    if command -v jq >/dev/null 2>&1 && printf '%s' "$SMB_JSON" | jq -e 'has("open_files")' >/dev/null 2>&1; then
+    # jq 1.6 (Ubuntu 22.04) exits 0 for `jq -e` on empty input, so test for an answer first.
+    if [ -n "$SMB_JSON" ] && command -v jq >/dev/null 2>&1 \
+        && printf '%s' "$SMB_JSON" | jq -e 'type == "object" and has("open_files")' >/dev/null 2>&1; then
         while IFS= read -r smb_path; do
             if [ -n "$smb_path" ] && [ -f "$smb_path" ]; then
                 SMB_OPEN_FILE="$smb_path"
