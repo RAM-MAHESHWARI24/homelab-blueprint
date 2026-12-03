@@ -50,6 +50,9 @@ All notable changes to this project are listed here. The format follows [Keep a 
 - The schema migrator adds `MEDIA_PROFILES=off` to an existing install's `mediaserver.env`: an upgraded server keeps its current profiles until its owner runs `profiles migrate`.
 
 ### Fixed
+- Control Hub: counts of 0 showed blank across the dashboard (`escapeHtml` dropped every falsy value); they now show `0`.
+- Control Hub cleanup suggestions: a title's age counts from its latest play of any kind, so a film or season someone started again recently is not suggested.
+- Control Hub: after one failed or slow `smbstatus --json` call, the hub stopped seeing open files on the share for an hour. It now retries after 5 minutes and allows 5 s for an answer.
 - `homelab-config-apply` failed on every installed server (`No module named 'core'`): the copy in `/usr/local/sbin` looked for the checkout next to itself. It now uses the install manifest. On an install upgraded from before the Release preferences step, a settings change no longer resets the release choices in `mediaserver.env` to the defaults (such as dropping the second language): they are first taken from the current file.
 - Control Hub: the Home Assistant YAML snippet on the System view can be focused and scrolled with the keyboard (WCAG 2.2 "scrollable region focusable", found by a live axe-core check).
 

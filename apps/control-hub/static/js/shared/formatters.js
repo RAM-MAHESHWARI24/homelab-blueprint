@@ -3,7 +3,7 @@
  */
 
 export function escapeHtml(str) {
-  if (!str) return "";
+  if (str === null || str === undefined || str === false) return ""; // 0 is a value: show it
   return String(str)
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")

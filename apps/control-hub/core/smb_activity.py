@@ -235,14 +235,14 @@ def _run(args: Iterable[str]) -> Optional[str]:
     try:
         proc = subprocess.run(
             list(args), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            text=True, timeout=3.0,
+            text=True, timeout=5.0,
         )
     except (OSError, subprocess.SubprocessError):
         return None
     return proc.stdout if proc.returncode == 0 else None
 
 
-JSON_RETRY_SEC = 3600.0
+JSON_RETRY_SEC = 300.0
 _json_retry_at = 0.0
 
 
@@ -250,9 +250,11 @@ def sample(run: Callable[[Iterable[str]], Optional[str]] = _run,
            now: Callable[[], float] = time.monotonic) -> Dict[str, object]:
     """One poll: JSON first, then the ``-S`` text fallback (no open files).
 
-    When ``--json`` fails (Samba older than 4.17, or a sudoers file from before
-    this change) it is retried once an hour, not every poll, so a refused sudo
-    does not fill the auth log.
+    When ``--json`` fails (Samba older than 4.17, a sudoers file from before
+    this change, or one slow answer while the server is busy) it is retried
+    every 5 minutes, not every poll: often enough that one slow call does not
+    hide what is playing for long, rarely enough that a refused sudo does not
+    fill the auth log.
     """
     global _json_retry_at
     names = device_names()
