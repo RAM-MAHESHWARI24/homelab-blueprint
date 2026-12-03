@@ -470,12 +470,51 @@ paths:
 
   /api/storage/operations:
     get:
-      summary: Storage Mount Capacities
-      description: Returns capacity, utilized space, free space, and mount paths for SSD root and HDD pools.
+      summary: Disk Throughput, Share Connections and Now Playing
+      description: >-
+        Returns disk read/write throughput, Samba share connections (one row per device)
+        and the videos open on the shares, which is what the TVs are playing in Nova.
+        The same object is the `storage_ops` field of `/api/network/speed`.
+        Open files need `smbstatus --json` (Samba 4.17+); without it,
+        `smb_open_files_supported` is false, `open_files` is null and `smb_now_playing` is empty.
       tags: [Storage]
       responses:
         '200':
-          description: Storage filesystem metrics
+          description: Storage throughput and share activity
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  collective_mbs: { type: number, example: 4.2 }
+                  smb_open_files_supported: { type: boolean, example: true }
+                  smb_clients:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        ip: { type: string, example: "192.0.2.31" }
+                        name: { type: string, description: TV name from the TV auto-updater, empty when unknown, example: "Living Room TV" }
+                        shares: { type: array, items: { type: string }, example: ["MediaDrive"] }
+                        share: { type: string, description: The shares joined with commas, example: "MediaDrive" }
+                        connected_at: { type: string, example: "2026-12-02T20:00:00+05:30" }
+                        open_files: { type: integer, nullable: true, description: Regular files open (directories excluded); 0 means mounted but idle, example: 1 }
+                  smb_now_playing:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        client_ip: { type: string, example: "192.0.2.31" }
+                        name: { type: string, description: TV name, else the client IP, example: "Living Room TV" }
+                        is_known_device: { type: boolean, example: true }
+                        title: { type: string, example: "Dune Part Two (2024)" }
+                        kind: { type: string, enum: [movie, episode, video] }
+                        file: { type: string, example: "Dune Part Two (2024) 1080p.mkv" }
+                        opened_at: { type: string, example: "2026-12-02T20:54:33+05:30" }
+                        writing: { type: boolean, example: false }
+                  jellyfin_streams:
+                    type: array
+                    items: { type: object }
 
   /api/services/status:
     get:

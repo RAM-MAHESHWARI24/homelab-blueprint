@@ -22,7 +22,9 @@ homelab ALL=(ALL) NOPASSWD: /usr/bin/systemctl stop server-suspend-override.time
 homelab ALL=(ALL) NOPASSWD: /usr/local/sbin/server-suspend-override.sh *
 homelab ALL=(ALL) NOPASSWD: /usr/sbin/rtcwake *
 
-# Host telemetry (active SMB sessions defer suspend)
+# Host telemetry: share connections, and files open on the shares (now playing on the TVs).
+# -S is the fallback for Samba builds without --json (before 4.17).
+homelab ALL=(ALL) NOPASSWD: /usr/bin/smbstatus --json
 homelab ALL=(ALL) NOPASSWD: /usr/bin/smbstatus -S
 
 # Static IP changes go through one audited script (writes Netplan, arms the revert timer)

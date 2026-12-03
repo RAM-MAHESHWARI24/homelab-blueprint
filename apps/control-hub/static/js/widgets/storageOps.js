@@ -18,15 +18,18 @@ export function renderStorageOps(sto = {}) {
   const totalIoMbs = typeof sto.collective_mbs === "number" ? sto.collective_mbs : 0.0;
   const smb = Array.isArray(sto.smb_clients) ? sto.smb_clients : [];
   const streams = Array.isArray(sto.jellyfin_streams) ? sto.jellyfin_streams : [];
+  const playing = Array.isArray(sto.smb_now_playing) ? sto.smb_now_playing : [];
 
   state.storageTotalIoMbs = totalIoMbs;
   state.activeSmbClients = smb.length;
+  state.idleSmbClients = smb.filter((c) => c.open_files === 0).length;
+  state.smbNowPlaying = playing;
   state.activeJellyfinStreams = streams.length;
 
   if (storageTotalMbps) storageTotalMbps.textContent = totalIoMbs.toFixed(2);
   setCardSummary(
     "storage-ops-panel",
-    `${totalIoMbs.toFixed(2)} MB/s · ${streams.length} Jellyfin · ${smb.length} SMB`
+    `${totalIoMbs.toFixed(2)} MB/s · ${playing.length} playing · ${smb.length} SMB`
   );
 
   if (!storageOpsList) return;
@@ -42,7 +45,7 @@ export function renderStorageOps(sto = {}) {
     }
   }
 
-  const key = JSON.stringify([disks, smb, streams]);
+  const key = JSON.stringify([disks, smb, streams, playing]);
   if (key === lastStorageKey && storageOpsList.children.length > 0) return;
   lastStorageKey = key;
 
@@ -77,16 +80,33 @@ export function renderStorageOps(sto = {}) {
   }).join("");
 
   let clientsHtml = "";
-  if (smb.length > 0 || streams.length > 0) {
+  if (smb.length > 0 || streams.length > 0 || playing.length > 0) {
     clientsHtml = `<div class="storage-section-title">Active Connections &amp; Media Sessions</div>`;
+    playing.forEach((item) => {
+      clientsHtml += `
+        <div class="client-item-row">
+          <div class="client-meta">
+            <span class="client-type-tag playing">PLAYING</span>
+            <span>${escapeHtml(item.name)} &middot; ${escapeHtml(item.title)}</span>
+          </div>
+          <span class="client-status-txt"><span class="client-dot" aria-hidden="true"></span> From the share</span>
+        </div>
+      `;
+    });
     smb.forEach((client) => {
+      const who = client.name ? `${client.name} (${client.ip})` : client.ip;
+      let status = "Mounted";
+      if (client.open_files === 0) status = "Mounted, idle";
+      else if (typeof client.open_files === "number") {
+        status = `${client.open_files} file${client.open_files === 1 ? "" : "s"} open`;
+      }
       clientsHtml += `
         <div class="client-item-row">
           <div class="client-meta">
             <span class="client-type-tag">SMB</span>
-            <span class="font-mono">${escapeHtml(client.ip)} &middot; Share: ${escapeHtml(client.share)}</span>
+            <span class="font-mono">${escapeHtml(who)} &middot; Share: ${escapeHtml(client.share)}</span>
           </div>
-          <span class="client-status-txt"><span class="client-dot" aria-hidden="true"></span> Mounted</span>
+          <span class="client-status-txt"><span class="client-dot ${client.open_files === 0 ? "is-idle" : ""}" aria-hidden="true"></span> ${escapeHtml(status)}</span>
         </div>
       `;
     });

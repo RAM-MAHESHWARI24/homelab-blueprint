@@ -56,7 +56,9 @@ With NFO files, Nova doesn't depend on file names, but short names are still eas
 
 ## 7. Server sleep
 
-Every TV or PC with the share open holds an SMB session, and the Sleep Guard currently treats any session as activity, so an idle TV left on the share can keep the server awake at night ([Power management](POWER_MANAGEMENT_RTCWAKE.md)). Close Nova or let the TV sleep; a later release checks for open media files instead of sessions.
+The Sleep Guard waits while a file is open on the share: a TV playing a video, or a PC copying files. A TV left in Nova's file browser, or a PC with the share mapped as a drive, holds no open file and doesn't keep the server awake ([Power management](POWER_MANAGEMENT_RTCWAKE.md)). A paused video stays open, so a TV paused in Nova at bedtime does keep it awake until Nova closes the file.
+
+The Control Hub shows what each TV is playing (**Overview → Live Activity**), using the names from the TV auto-updater. A device the updater doesn't manage shows its IP address.
 
 ## Related
 

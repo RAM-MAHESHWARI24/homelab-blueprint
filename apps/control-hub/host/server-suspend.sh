@@ -80,10 +80,41 @@ if pgrep -f "immich_backup_gdrive.sh" >/dev/null 2>&1 \
     exit 0
 fi
 
-# 3b. Active LAN SMB file transfers / share sessions (excluding idle IPC$ probes)
+# 3b. Files open on the Samba shares: a TV playing a video, or a PC copying files.
+# A share that is only mapped (a PC with a drive letter, an idle TV app) holds no
+# open file and does not defer sleep (defect D5). Directory handles are ignored:
+# Explorer and Nova keep the folder they are browsing open.
+SMB_VIDEO_RE='\.(mkv|mp4|m4v|avi|mov|ts|m2ts|mts|webm|wmv|mpg|mpeg|vob|iso|flv)'
 if command -v smbstatus >/dev/null 2>&1; then
-    if smbstatus -S 2>/dev/null | awk 'NR>3 && $1 != "" && $1 != "IPC$" && $1 !~ /^-+$/ {found=1} END {exit !found}'; then
-        echo "[$(ts)] [DEFER] Active LAN Samba (SMB) share session detected. Skipping suspend." >> "$LOG_FILE"
+    SMB_OPEN_FILE=""
+    SMB_JSON="$(smbstatus --json 2>/dev/null || true)"
+    # jq 1.6 (Ubuntu 22.04) exits 0 for `jq -e` on empty input, so test for an answer first.
+    if [ -n "$SMB_JSON" ] && command -v jq >/dev/null 2>&1 \
+        && printf '%s' "$SMB_JSON" | jq -e 'type == "object" and has("open_files")' >/dev/null 2>&1; then
+        while IFS= read -r smb_path; do
+            if [ -n "$smb_path" ] && [ -f "$smb_path" ]; then
+                SMB_OPEN_FILE="$smb_path"
+                break
+            fi
+        done < <(printf '%s' "$SMB_JSON" | jq -r '.open_files | to_entries[]
+            | if (.value.service_path // "") != "" and (.value.filename // "") != ""
+              then ((.value.service_path | rtrimstr("/")) + "/" + .value.filename)
+              else .key end' 2>/dev/null || true)
+    else
+        # Samba before 4.17 has no --json: only an open video file counts.
+        # Here-strings, not pipes: grep -q exiting early would trip pipefail.
+        SMB_LOCKS="$(smbstatus -L 2>/dev/null || true)"
+        if grep -qiE "${SMB_VIDEO_RE}([[:space:]]|$)" <<< "$SMB_LOCKS"; then
+            SMB_OPEN_FILE="a video file"
+        fi
+    fi
+    if [ -n "$SMB_OPEN_FILE" ]; then
+        SMB_OPEN_NAME="$(basename "$SMB_OPEN_FILE" | cut -c1-120)"
+        if grep -qiE "${SMB_VIDEO_RE}\$|^a video file\$" <<< "$SMB_OPEN_FILE"; then
+            echo "[$(ts)] [DEFER] A video is playing from the Samba share ($SMB_OPEN_NAME). Skipping suspend." >> "$LOG_FILE"
+        else
+            echo "[$(ts)] [DEFER] A file is open on the Samba share ($SMB_OPEN_NAME). Skipping suspend." >> "$LOG_FILE"
+        fi
         exit 0
     fi
 fi

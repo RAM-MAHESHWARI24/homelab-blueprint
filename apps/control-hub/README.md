@@ -37,7 +37,7 @@ Control Hub is organized into modular Python backend widgets (`widgets/`) and ma
 * **Real-Time Suspend Telemetry:** Displays tonight's configured suspend and RTC wake schedule in the host's local timezone (automatically hidden or marked not installed when Sleep Guard is absent).
 * **1-Click Sleep Inhibition:** Toggle `/run/server-suspend.skip` directly from the UI to prevent sleep tonight without touching SSH.
 * **Dynamic Time Shifting & Permanent Toggle:** Push tonight's sleep time back by **+1 Hour** or **+2 Hours** via `/run/server-suspend.override`, or disable/edit the recurring schedule in `/etc/server-suspend.conf`.
-* **Process-Aware Deferral:** Automatically defers suspend while backups, restore tests, active LAN SMB shares, active qBittorrent downloads, or active Jellyfin playback are running.
+* **Process-Aware Deferral:** Automatically defers suspend while backups, restore tests, files open on the Samba shares (a TV playing a video, a PC copying files), active qBittorrent downloads, or active Jellyfin playback are running. A share that is only mapped, with nothing open, does not defer it.
 
 ### 2. ⚡ Live Network Telemetry (`widgets/network_speed.py`)
 * Non-blocking background sampler computing true delta Rx/Tx bandwidth from `/sys/class/net/<active_nic>/statistics`.

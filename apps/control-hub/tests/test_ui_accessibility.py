@@ -1342,6 +1342,58 @@ class TestControlHubUiAccessibility(unittest.TestCase):
             with telemetry_sampler.telemetry_lock:
                 telemetry_sampler.telemetry_state["torrents_queue"] = saved
 
+    def test_now_playing_on_tvs_overview_and_connections_accessible(self) -> None:
+        """Section 9.5: a video open on the share reads as '<TV> is playing <title>';
+        a mapped share with nothing open is shown as idle, not as activity (D5)."""
+        from core import telemetry_sampler
+
+        playing = [{"client_ip": "192.0.2.31", "name": "Living Room TV", "is_known_device": True,
+                    "title": "Dune Part Two (2024)", "kind": "movie", "file": "Dune Part Two (2024).mkv",
+                    "opened_at": "2026-12-02T20:54:33+05:30", "writing": False}]
+        clients = [
+            {"ip": "192.0.2.20", "name": "", "shares": ["MediaDrive", "RootFS"], "share": "MediaDrive, RootFS",
+             "connected_at": "2026-12-02T19:32:28+05:30", "open_files": 0},
+            {"ip": "192.0.2.31", "name": "Living Room TV", "shares": ["MediaDrive"], "share": "MediaDrive",
+             "connected_at": "2026-12-02T20:00:00+05:30", "open_files": 1},
+        ]
+        with telemetry_sampler.telemetry_lock:
+            saved = telemetry_sampler.telemetry_state["storage_ops"]
+            telemetry_sampler.telemetry_state["storage_ops"] = dict(
+                saved, smb_clients=clients, smb_now_playing=playing, smb_open_files_supported=True)
+        try:
+            for width, height in ((1366, 900), (360, 800)):
+                context, page, console_errors, page_errors, _ = self._new_authenticated_page(width, height)
+                try:
+                    page.wait_for_function(
+                        "() => (document.getElementById('overview-activity-body')?.textContent || '')"
+                        ".includes('Living Room TV is playing Dune Part Two (2024)')",
+                        timeout=8000,
+                    )
+                    self.assertNotIn("share mount", page.inner_text("#overview-activity-body"),
+                                     "an idle mapped share is not activity")
+                    self._assert_axe_wcag_aa(page, f"dark:overview-now-playing@{width}x{height}")
+                    self._navigate_view(page, "system")
+                    page.wait_for_function(
+                        "() => (document.getElementById('storage-ops-list')?.textContent || '').includes('Mounted, idle')",
+                        timeout=8000,
+                    )
+                    ops = page.inner_text("#storage-ops-list")
+                    self.assertIn("Living Room TV · Dune Part Two (2024)", ops)
+                    self.assertIn("1 file open", ops)
+                    self._assert_layout_and_touch_targets(page, width, f"system-now-playing@{width}")
+                    self._assert_axe_wcag_aa(page, f"dark:system-now-playing@{width}x{height}")
+                    page.click("#btn-theme-toggle")
+                    page.wait_for_function("() => document.documentElement.dataset.theme === 'light'")
+                    page.wait_for_timeout(600)   # let the colour transitions finish before measuring contrast
+                    self._assert_axe_wcag_aa(page, f"light:system-now-playing@{width}x{height}")
+                    self.assertEqual(page_errors, [])
+                    self.assertEqual(console_errors, [])
+                finally:
+                    context.close()
+        finally:
+            with telemetry_sampler.telemetry_lock:
+                telemetry_sampler.telemetry_state["storage_ops"] = saved
+
     def test_schedules_panel_clash_and_editor_accessible(self) -> None:
         for width, height in ((1366, 900), (360, 800)):
             context, page, _, page_errors, _ = self._new_authenticated_page(width, height, "#/system")

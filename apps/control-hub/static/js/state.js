@@ -65,6 +65,9 @@ export const state = {
   torrentsStatus: "unknown",
   activeJellyfinStreams: 0,
   activeSmbClients: 0,
+  idleSmbClients: 0,
+  // Videos open on the Samba share (/api/network/speed storage_ops.smb_now_playing)
+  smbNowPlaying: [],
   storageTotalIoMbs: 0.0,
 
   // Vitals snapshot for Overview KPIs
