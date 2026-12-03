@@ -5289,3 +5289,39 @@ section {
   scroll-margin-top: calc(var(--header-h) + 16px);
   scroll-margin-bottom: calc(var(--mobile-nav-h) + 20px);
 }
+
+/* Request tracker and cleanup (plan section 9.7) */
+.request-stage {
+  margin-left: var(--space-xs);
+  white-space: nowrap;
+}
+
+.request-stage.stage-downloading,
+.request-stage.stage-searching,
+.request-stage.stage-waiting {
+  background: var(--color-accent-soft);
+  color: var(--text-primary);
+}
+
+.request-stage.stage-ready,
+.request-stage.stage-partly_ready {
+  background: var(--color-ok-soft);
+  color: var(--text-primary);
+}
+
+.request-stage.stage-failed,
+.request-stage.stage-declined {
+  background: var(--color-bad-soft);
+  color: var(--text-primary);
+}
+
+.request-why {
+  margin-top: var(--space-xs);
+}
+
+.request-reasons {
+  margin: var(--space-3xs) 0 0;
+  padding-left: var(--space-lg);
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
