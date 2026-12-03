@@ -447,6 +447,38 @@ class TestControlHubUiAccessibility(unittest.TestCase):
 
         cls.app.view_functions["library_insights.get_insights"] = mock_insights
         cls.app.view_functions["library_insights.get_scoreboard"] = mock_scoreboard
+        def mock_media_activity():
+            from datetime import datetime, timedelta, timezone
+
+            from flask import jsonify
+            now = datetime.now(timezone.utc)
+
+            def ago(minutes):
+                return (now - timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            base = {"release": "x", "indexer": "1337x", "message": None, "episodes": 0}
+            return jsonify({
+                "configured": True, "errors": [], "generated_at": ago(0),
+                "attention": [{"app": "sonarr", "download_id": "P1", "title": "Mirzapur S03", "episodes": 10,
+                               "state": "importBlocked", "message": "Episode was unexpected considering the folder name"}],
+                "health": [{"app": "radarr", "level": "warning", "source": "DownloadClientCheck",
+                            "message": "Usenet Blackhole is enabled but not used"}],
+                "events": [
+                    dict(base, id="radarr:A", app="radarr", kind="imported", title="Dune: Part Two (2024)", at=ago(12),
+                         quality="Bluray-1080p", languages=["Hindi", "English"]),
+                    dict(base, id="sonarr:B", app="sonarr", kind="imported", title="Panchayat S04", episodes=8, at=ago(95),
+                         quality="WEBDL-1080p", languages=["Hindi"]),
+                    dict(base, id="radarr:C", app="radarr", kind="replaced", title="Jaws (1975)", at=ago(200),
+                         quality="Bluray-1080p", languages=["English"]),
+                    dict(base, id="radarr:D", app="radarr", kind="downloading", title="Heat (1995)", at=ago(300),
+                         quality="Bluray-1080p", languages=[]),
+                    dict(base, id="radarr:E", app="radarr", kind="failed", title="Alien (1979)", at=ago(400),
+                         quality="WEBDL-1080p", languages=[], message="Manually marked as failed"),
+                    dict(base, id="radarr:F", app="radarr", kind="imported", title="Old (2020)", at=ago(60 * 72),
+                         quality="WEBDL-1080p", languages=[]),
+                ],
+            })
+
+        cls.app.view_functions["media_activity.media_activity"] = mock_media_activity
 
         def mock_photos_overview():
             from flask import jsonify
@@ -1029,6 +1061,32 @@ class TestControlHubUiAccessibility(unittest.TestCase):
         finally:
             context.close()
 
+    def test_overview_media_activity_feed_accessible(self) -> None:
+        """Section 9.6: downloads needing a manual import and app warnings first, then recent downloads."""
+        for width, height in ((1366, 900), (360, 800)):
+            context, page, console_errors, page_errors, _ = self._new_authenticated_page(width, height)
+            try:
+                page.wait_for_selector("#overview-activity-body .activity-feed-item", timeout=8000)
+                body = page.inner_text("#overview-activity-body")
+                for text in ("Needs you", "Mirzapur S03 (10 episodes): Episode was unexpected", "Usenet Blackhole",
+                             "Recent downloads", "Dune: Part Two (2024)", "Hindi + English", "12 min ago",
+                             "Panchayat S04 (8 episodes)", "Replaced", "Downloading", "Failed", "Manually marked as failed"):
+                    self.assertIn(text, body)
+                self.assertNotIn("Old (2020)", body, "older than 48 hours is left out")
+                self.assertEqual(page.locator("#overview-activity-body .activity-feed-item").count(), 5)
+                self._assert_layout_and_touch_targets(page, width, f"overview-feed@{width}")
+                page.evaluate("window.scrollTo(0, 0)")
+                self._assert_axe_wcag_aa(page, f"dark:overview-feed@{width}x{height}")
+                page.click("#btn-theme-toggle")
+                page.wait_for_function("() => document.documentElement.dataset.theme === 'light'")
+                page.wait_for_timeout(600)
+                page.evaluate("window.scrollTo(0, 0)")
+                self._assert_axe_wcag_aa(page, f"light:overview-feed@{width}x{height}")
+                self.assertEqual(page_errors, [])
+                self.assertEqual(console_errors, [])
+            finally:
+                context.close()
+
     def test_alerts_dialog_phone_layout_keyboard_and_axe(self) -> None:
         context, page, _, page_errors, _ = self._new_authenticated_page(360, 800)
         try:
@@ -1044,6 +1102,12 @@ class TestControlHubUiAccessibility(unittest.TestCase):
             page.click("#alerts-channels fieldset[data-channel='ntfy'] button:has-text('New topic')")
             topic = page.input_value("#alerts-ntfy-topic")
             self.assertTrue(topic.startswith("homelab-") and len(topic) >= 20)
+            # Family notifications (plan 9.6): their own topic, episodes on by default
+            self.assertFalse(page.is_checked("#alerts-family-enabled"))
+            self.assertTrue(page.is_checked("#alerts-family-episodes"))
+            page.click("#alerts-family-ntfy-new")
+            family_topic = page.input_value("#alerts-family-ntfy")
+            self.assertTrue(family_topic.startswith("homelab-") and family_topic != topic)
             for _ in range(8):
                 page.keyboard.press("Tab")
                 inside = page.evaluate("() => document.getElementById('alerts-modal').contains(document.activeElement)")

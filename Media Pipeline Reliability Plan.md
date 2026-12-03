@@ -1197,6 +1197,30 @@ These checks would have caught RC1, RC3, the unreachable profiles and the dead O
 - **Feed.** Radarr and Sonarr Connect → Webhook to a new token-protected endpoint (`POST /api/media/events`). The **Overview → Live Activity** card then shows grabbed, imported, upgraded, failed, health-issue and manual-interaction-required events as they happen.
 - **Optional family channel.** Through the existing ntfy and Telegram plumbing, separate from admin alerts: *"Ready to watch on the TV: Dune: Part Two (Hindi + English)"*. With SMB playback there is no Jellyfin "recently added", so this becomes the household's "what's new".
 
+**Implemented (Phase 3, sixth PR), with one change of approach.**
+
+**The feed polls the apps' history instead of using webhooks.** The hub reads `GET /api/v3/history/since` (three days), `/api/v3/health` and the queue from both apps every minute (`GET /api/media/activity`, cached 60 s). The reasons:
+- nothing has to be wired inside Radarr or Sonarr;
+- the media module never needs the hub's address or token (AGENTS.md section 1.6);
+- events are not lost while the hub restarts, because the history lives in the apps.
+
+**What the feed shows.** One line per download in its latest state:
+- *downloading*: a grab with nothing after it;
+- *imported*;
+- *replaced*: an import within 6 hours of a deleted file of the same film or episode, which covers upgrades and compact replacements;
+- *failed*, with the app's reason.
+
+Season packs are one line. Downloads waiting for a manual import (`importPending`, `importBlocked`) and the apps' health warnings are listed first. Grab records carry Prowlarr download URLs with an API key in them, so only whitelisted fields leave the hub.
+
+**Family notifications** go to their own ntfy topic or Telegram chat. They reuse the admin channel's ntfy server and token, or its Telegram bot, and are configured under Alerts → Family notifications. The rules:
+- only a first import (`imported`, not `replaced`) is announced;
+- an import is announced once no new record has arrived for 3 minutes, so a pack is one message with its full episode count;
+- quiet hours hold the messages for one digest;
+- the first tick only records what is already there, so nothing is replayed;
+- an incomplete feed (one app unreachable) never starts that baseline.
+
+**Live check, 2026-12-03 (read-only):** the last 7 days of history built 57 lines: 31 imported, 23 failed and 3 replaced. The replaced ones are the Bond re-grabs and *Succession* S01E01. No URL, key or path appeared in the output. Both apps currently warn "Allowed Hosts is not configured" (D13), which the feed now shows.
+
 ### 9.7 Request tracker and cleanup suggestions
 
 - **Request tracker.** For each Seerr request, show the pipeline stage: requested → searching → downloading (with health) → imported. When nothing passes the filters, show the **top rejection reasons** from an interactive search ("all 12 candidates below minimum seeders", "profile minimum score unreachable").
@@ -1365,7 +1389,8 @@ Applied by an agent through the APIs with the owner's approval. [Appendix F](#ap
 3. Release profiles card with drift checks and the per-title switch (section 9.3), plus the alert rules (section 9.8).
 4. Now playing on the TVs, with the Sleep Guard open-file check (section 9.5, D5).
 5. Library insights and indexer scoreboard (section 9.4).
-6. Activity feed and family notifications (section 9.6); request tracker and cleanup suggestions (section 9.7).
+6. Activity feed and family notifications (section 9.6).
+7. Request tracker and cleanup suggestions (section 9.7). Split from PR 6 to keep each PR reviewable. "Watched" comes from Nova's resume files: `last_position` is `-2` when a file was played to the end (seen live on 2026-12-03).
 
 Each PR runs the Control Hub unit, Playwright and axe-core suites and updates the OpenAPI file.
 

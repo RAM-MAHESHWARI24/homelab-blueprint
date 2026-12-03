@@ -96,6 +96,7 @@ export const state = {
 
   // Alerts snapshot
   alertsSnapshot: null,
+  mediaActivity: null,
 
   // Netplan pending confirmation snapshot
   netplanPending: null,

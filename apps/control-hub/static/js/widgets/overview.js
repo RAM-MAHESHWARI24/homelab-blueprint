@@ -8,6 +8,7 @@ import { $, uiIcon } from "../shared/dom.js";
 import { HOSTNAME } from "../config.js";
 import { escapeHtml } from "../shared/formatters.js";
 import { state } from "../state.js";
+import { activityRows } from "./mediaActivity.js";
 
 const BRAND_ICON_MAP = {
   jellyfin: "/img/icons/jellyfin.svg",
@@ -228,29 +229,45 @@ export function renderOverviewActivity() {
     });
   }
 
-  const key = JSON.stringify(items);
+  const media = activityRows(state.mediaActivity);
+  items.unshift(...media.alerts);
+
+  const key = JSON.stringify([items, media.feed]);
   if (key === lastActivityKey && body.children.length > 0) return;
   lastActivityKey = key;
 
-  if (items.length === 0) {
-    body.innerHTML = `
+  const live = items.length === 0
+    ? `
       <div class="activity-quiet">
         <span class="status-dot is-ok" aria-hidden="true"></span>
         <span>All quiet &mdash; no active downloads, streams, or background jobs running.</span>
       </div>
-    `;
-    return;
-  }
-
-  body.innerHTML = items.map((item) => `
+    `
+    : items.map((item) => `
     <div class="activity-row">
       <div class="activity-row-left">
-        <span class="activity-tag">${escapeHtml(item.tag)}</span>
+        <span class="activity-tag${item.tone ? ` is-${item.tone}` : ""}">${escapeHtml(item.tag)}</span>
         <span>${escapeHtml(item.text)}</span>
       </div>
       <a href="${item.href}" class="btn-ghost">${escapeHtml(item.cta)}</a>
     </div>
   `).join("");
+
+  const feed = media.feed.length === 0 ? "" : `
+    <h3 class="activity-feed-title" id="overview-feed-heading">Recent downloads</h3>
+    <ol class="activity-feed" aria-labelledby="overview-feed-heading">
+      ${media.feed.map((e) => `
+        <li class="activity-feed-item">
+          <span class="activity-tag feed-${escapeHtml(e.kind)}">${escapeHtml(e.tag)}</span>
+          <span class="activity-feed-main">
+            <span class="activity-feed-title-text">${escapeHtml(e.title)}</span>
+            ${e.meta ? `<span class="activity-feed-meta">${escapeHtml(e.meta)}</span>` : ""}
+          </span>
+          <time class="activity-feed-when font-mono" datetime="${escapeHtml(e.at)}">${escapeHtml(e.when)}</time>
+        </li>`).join("")}
+    </ol>
+  `;
+  body.innerHTML = live + feed;
 }
 
 export function renderOverviewAuditTrail() {

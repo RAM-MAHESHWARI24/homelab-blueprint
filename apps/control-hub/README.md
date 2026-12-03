@@ -79,9 +79,14 @@ Each row has **Search for a better copy** (the app's own search). TV seasons als
 * Sends a message when something needs attention: photo backup failed, interrupted or older than 26 hours; backup remote not reachable (Drive login expired); a disk over 85% or 95%; an app stopped or unhealthy for 5 minutes; CPU above 80 °C for 2 minutes; a TV app update failed; too many failed dashboard sign-ins.
 * Media pipeline rules: a download the Download Doctor gave up on, its circuit breaker, release profiles drifting for over an hour, an indexer whose grabs rarely import (or that Prowlarr paused), a new import with neither the original nor the second language, a new import in AV1 or Dolby Vision without fallback, and the media disk projected full within 30 days. App histories are fetched at most every 5 to 30 minutes.
 * Channels: ntfy (phone app, no account; the dashboard can generate a private topic), Telegram, Discord and email (SMTP), each with a **Send test** button.
+* **Family notifications** (optional): *"Ready to watch on the TV: Dune: Part Two (2024) · Hindi + English"* when a new film or episode is imported, sent to a separate ntfy topic or Telegram chat for the household. Upgrades and compact replacements are not announced; a season pack is one message once it has finished importing; quiet hours hold them for one morning message.
 * Each alert is sent once, repeated after 24 hours if still open, and followed by "Resolved" when it clears. During quiet hours (default 23:00 to 07:00) only critical alerts go out; the rest arrive as one message when quiet hours end. An optional daily summary goes out at a set time.
 * Setup for every channel: [Control Hub Alerts guide](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/blob/develop/docs/CONTROL_HUB_ALERTS.md).
 * Rules are checked every minute in one background thread. Settings and state live in `ALERTS_CONFIG_FILE` / `ALERTS_STATE_FILE` (0600, default the Control Hub state directory).
+
+### 4c. 📰 Media Activity Feed (`widgets/media_activity.py`, `core/media_activity.py`)
+* **Overview → Live Activity** lists downloads that need a manual import and the warnings Radarr and Sonarr report, then **Recent downloads** from the last 48 hours: one line per download (a season pack is one line) with its latest state (*Ready to watch*, *Replaced* for upgrades and compact replacements, *Downloading*, *Failed* with the reason), audio languages and quality.
+* Read from the apps' own history every minute (`GET /api/media/activity`, cached 60 s), so nothing has to be set up inside Radarr or Sonarr and nothing is lost while the hub restarts. Download URLs (which carry Prowlarr's API key) and file paths never leave the hub.
 
 ### 5. 📊 System Vitals & Hardware Gauges (`widgets/system_vitals.py`)
 * Real-time CPU load, memory utilization, swap headroom, and thermal temperatures.
