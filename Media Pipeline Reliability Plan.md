@@ -307,6 +307,20 @@ What changed from the plan while implementing Phase 1, and what was found. Secti
 
 What was built is recorded under [section 9.1](#91-switch-on-whats-already-built-quick-win) (PR 1, [#95](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/95)), [section 9.2](#92-unified-queue-with-the-download-doctor) (PR 2, [#96](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/96)), and sections [9.3](#93-release-profiles-card) and [9.8](#98-new-alert-rules) (PR 3, `feat/hub-profiles-alerts`).
 
+**PR 4 live deploy (2026-12-03, by an agent with the owner's approval).** [#100](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/100) was merged with all 17 CI checks green. The first CI run after the GitHub Actions outage failed on the four Ubuntu 22.04 jobs. On jq 1.6, `jq -e` exits 0 on empty input, so on Samba before 4.17 the Sleep Guard took the JSON branch and never fell back to `smbstatus -L`. The guard now requires a non-empty answer first. The steps on the server, without re-running the installer:
+1. **Backup** in a `0700` folder in the server user's home: the previous checkout commit (`04d312f`), the sudoers drop-in and `/usr/local/sbin/server-suspend.sh`.
+2. **Checkout:** `/opt/homelab-blueprint` pulled to `develop` at `f2d40e0` (the tree was clean).
+3. **Sudoers:** rendered from the template. The diff against the live file was exactly the new `smbstatus --json` line and its comment. Validated with `visudo -cf`, installed as `0440`.
+4. **Sleep Guard:** `server-suspend.sh` installed to `/usr/local/sbin` (`0755`). It was not dry-run on the server, because a dry run still runs the post-resume hooks.
+5. `control-hub.service` restarted.
+
+**Checks after the deploy:**
+- The server runs Samba 4.23 and jq 1.8.1, and the `homelab` user can run `smbstatus --json` through sudo. The hub now polls `--json` (seen in the journal) instead of `-S`.
+- The 17 endpoints in [AGENTS.md](AGENTS.md) §4.1 plus `/api/media/queue`, `doctor`, `profiles` and `overview` all returned HTTP 200, and the journal shows no errors.
+- `/api/storage/operations` reports `smb_open_files_supported: true`, one idle connection (the workstation's read-only mount) and nothing playing.
+- **Playwright + axe-core against the live dashboard:** all five views, dark and light themes, at 1366 and 360 px. No critical or serious violations, no horizontal overflow and no console errors. The System view shows the mount as "Mounted, idle".
+- Not seen live yet: a TV actually playing. It is covered by tests. The first night with a TV in Nova's browser but no video open is the real check that D5 is fixed.
+
 **PR 3 live deploy (2026-11-29, by an agent with the owner's approval).** [#98](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/98) was merged with all 17 CI checks green. The steps on the server, without re-running the installer:
 1. **Backup** in a `0700` folder in the server user's home: the previous checkout commit (`70450e8`), the sudoers drop-in, the old `homelab-config-apply`, `config.json`, `mediaserver.env`, `installed.json` and a listing of `/etc/cron.d`.
 2. **Checkout:** `/opt/homelab-blueprint` pulled to `develop` at `4084eaf` (the tree was clean).
