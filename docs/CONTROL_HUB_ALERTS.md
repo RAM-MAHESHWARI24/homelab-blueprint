@@ -286,11 +286,36 @@ these hours. Warnings and "resolved" messages wait and arrive as one message,
 **Daily summary** (default off): at the time you choose, one message lists every alert
 that is still open, or says "Nothing needs attention".
 
+## Family notifications
+
+A separate, optional message for the household when something new is ready to watch:
+
+> **Ready to watch on the TV**
+> Dune: Part Two (2024) · Hindi + English
+
+Set it up in **Alerts → Family notifications**:
+
+1. Give it **its own ntfy topic** (press **New topic**), or a **Telegram chat id** (for
+   example a family group with your bot in it), or both. The ntfy server and token, and the
+   Telegram bot token, are the ones set under **Channels**, so set those up first. The
+   admin channel itself can stay off.
+2. Untick **Include new episodes** if only films should be announced.
+3. Press **Send test**, then **Save**.
+
+What is announced: a film or episode imported for the first time. Upgrades and compact
+replacements are not announced. A season pack is one message ("Succession S02 (10
+episodes)"), sent once it has finished importing. During quiet hours the messages wait and
+go out as one when quiet hours end. When notifications are first switched on, nothing that
+was imported before is replayed.
+
+The family topic must differ from the alerts topic, and follows the same rule: at least 12
+letters, digits, `-` or `_`, because anyone who knows it can read it.
+
 ## Where settings are stored
 
 | File | Contents | Permissions |
 | --- | --- | --- |
-| `/var/lib/homelab/control-hub/alerts.json` | Channels, rules, quiet hours. Holds the bot token, webhook URL, ntfy token and SMTP password. | `0600`, owned by the `homelab` service account |
+| `/var/lib/homelab/control-hub/alerts.json` | Channels, rules, quiet hours, family notifications. Holds the bot token, webhook URL, ntfy token and SMTP password. | `0600`, owned by the `homelab` service account |
 | `/var/lib/homelab/control-hub/alerts_state.json` | Open alerts, the overnight queue, recent history, last delivery result per channel | `0600` |
 
 Both paths can be changed with `ALERTS_CONFIG_FILE` and `ALERTS_STATE_FILE` in
@@ -322,6 +347,10 @@ curl -s -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/j
 # Send a test to one channel
 curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{"channel":"ntfy"}' $HUB/api/alerts/test
+
+# Send a test family notification
+curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"family":{"ntfy_topic":"family-k3x9q2m7v1p8"}}' $HUB/api/alerts/family/test
 
 # Check every rule now instead of waiting for the next minute
 curl -s -X POST -H "Authorization: Bearer $TOKEN" $HUB/api/alerts/check

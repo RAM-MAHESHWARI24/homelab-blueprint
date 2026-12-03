@@ -35,7 +35,7 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="css/style.css?v=45" />
+  <link rel="stylesheet" href="css/style.css?v=46" />
 </head>
 <body>
   <a href="#main-content" class="skip-link">Skip to main content</a>
@@ -2307,6 +2307,34 @@
           </div>
         </section>
 
+        <section aria-labelledby="alerts-family-title">
+          <h3 class="alerts-section-title" id="alerts-family-title">Family notifications</h3>
+          <p class="alerts-help">"Ready to watch on the TV" when a new film or episode arrives, with its audio languages. Upgrades and compact replacements are not announced. Sent to a separate ntfy topic or Telegram chat for the household, using the server and bot set under Channels, and held during quiet hours.</p>
+          <div class="form-check-row">
+            <input type="checkbox" id="alerts-family-enabled" />
+            <label for="alerts-family-enabled">Send family notifications</label>
+          </div>
+          <div class="form-check-row">
+            <input type="checkbox" id="alerts-family-episodes" />
+            <label for="alerts-family-episodes">Include new episodes (not only films)</label>
+          </div>
+          <div class="form-field">
+            <label for="alerts-family-ntfy">Family ntfy topic</label>
+            <div class="alerts-input-row">
+              <input type="text" id="alerts-family-ntfy" class="form-input" spellcheck="false" autocomplete="off" />
+              <button type="button" class="btn-secondary" id="alerts-family-ntfy-new">New topic</button>
+            </div>
+          </div>
+          <div class="form-field">
+            <label for="alerts-family-telegram">Family Telegram chat id</label>
+            <input type="text" id="alerts-family-telegram" class="form-input" spellcheck="false" autocomplete="off" />
+          </div>
+          <div class="alerts-channel-actions">
+            <button type="button" class="btn-secondary" id="alerts-family-test">Send test</button>
+            <span class="alerts-channel-status" id="alerts-family-status" aria-live="polite"></span>
+          </div>
+        </section>
+
         <section aria-labelledby="alerts-history-title">
           <h3 class="alerts-section-title" id="alerts-history-title">Recent</h3>
           <ol class="alerts-list" id="alerts-history"></ol>
@@ -2430,6 +2458,6 @@
   </div>
 
   <script src="/js/auth.js?v=6"></script>
-  <script type="module" src="/js/app.js?v=45"></script>
+  <script type="module" src="/js/app.js?v=46"></script>
 </body>
 </html>

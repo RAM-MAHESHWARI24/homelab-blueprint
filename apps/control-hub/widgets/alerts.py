@@ -31,7 +31,7 @@ from config import (
     get_tz_abbr,
 )
 from core import alerts, auth, backup_health, storage_sizes
-from widgets import media_profiles
+from widgets import media_activity, media_profiles
 from widgets import updates as updates_widget
 
 alerts_bp = Blueprint("alerts", __name__)
@@ -94,6 +94,11 @@ def collect(engine: alerts.AlertEngine, state: dict) -> list:
         conditions += alerts.collect_updates(updates_widget.get_updates_report(refresh_mode="due"), state)
 
     conditions += collect_media(config, state)
+    try:
+        media_activity.family_collect(config, state)
+    except Exception as exc:  # noqa: BLE001 - family news must never stop the admin alerts
+        state.setdefault("family", {})["last"] = {"at": datetime.now().astimezone().isoformat(timespec="seconds"),
+                                                  "error": str(exc)[:200]}
     return conditions
 
 
@@ -158,6 +163,11 @@ def _overview():
         "quiet_now": alerts.in_quiet_hours(config, now),
         "any_channel": any(c.get("enabled") for c in config["channels"].values()),
         "collector_error": state.get("collector_error"),
+        "family_status": {
+            "last": (state.get("family") or {}).get("last"),
+            "history": ((state.get("family") or {}).get("history") or [])[:10],
+            "queued": len((state.get("family") or {}).get("queue") or []),
+        },
     }
 
 
@@ -191,6 +201,23 @@ def test_alert_channel():
                           f"This is a test from the Control Hub ({datetime.now().strftime('%Y-%m-%d %H:%M')}). Alerts will arrive here.")
     result = alerts.deliver(config, msg, only=channel).get(channel, "not configured")
     return jsonify({"channel": channel, "ok": result == "", "error": result or None})
+
+
+@alerts_bp.route("/api/alerts/family/test", methods=["POST"])
+def test_family_channel():
+    """Sends a sample "Ready to watch" message to the family topic or chat, using the form's
+    unsaved values when given."""
+    body = request.get_json(silent=True) or {}
+    try:
+        config = alerts.apply_update(engine.config(), {"family": dict(body.get("family") or {}, enabled=False)})
+    except (TypeError, ValueError) as exc:
+        return jsonify({"error": str(exc)}), 400
+    msg = alerts.Outgoing("info", "Ready to watch on the TV",
+                          "This is a test from the Control Hub. New films and episodes will be announced here.")
+    results = alerts.deliver_family(config, msg)
+    errors = {k: v for k, v in results.items() if v}
+    return jsonify({"ok": not errors, "sent_to": sorted(k for k, v in results.items() if not v),
+                    "error": "; ".join(f"{k}: {v}" for k, v in errors.items()) or None})
 
 
 @alerts_bp.route("/api/alerts/check", methods=["POST"])

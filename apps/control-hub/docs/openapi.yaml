@@ -1269,6 +1269,32 @@ paths:
         '400':
           description: Unknown channel or invalid value
 
+  /api/alerts/family/test:
+    post:
+      summary: Send a test family notification
+      description: >
+        Sends a sample "Ready to watch on the TV" message to the family ntfy topic and/or
+        Telegram chat. The body may carry the form's unsaved `family` values; the admin ntfy
+        server and token and the Telegram bot token come from the saved channels.
+      tags: [Alerts]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                family:
+                  type: object
+                  properties:
+                    ntfy_topic: { type: string }
+                    telegram_chat_id: { type: string }
+      responses:
+        '200':
+          description: "{ok, sent_to: [channel], error}"
+        '400':
+          description: Invalid topic, or a Telegram chat without a bot token
+
   /api/alerts/check:
     post:
       summary: Check every rule now
@@ -1501,6 +1527,28 @@ paths:
       responses:
         '200':
           description: "{status, results}"
+
+  /api/media/activity:
+    get:
+      summary: Media activity feed (plan section 9.6)
+      description: >
+        The last three days of Radarr and Sonarr history as one line per download in its
+        latest state (`downloading`, `imported`, `replaced` for upgrades and compact
+        replacements, `failed`), newest first, at most 40; plus the apps' health warnings and
+        downloads waiting for a manual import. Polled from the apps' own history (no webhooks),
+        cached for 60 s; `?refresh=1` skips the cache. Only whitelisted fields are returned:
+        never download URLs or paths. Readable by the read-only family role.
+      tags: [Media Ingest]
+      parameters:
+        - in: query
+          name: refresh
+          schema: { type: string, enum: ["1"] }
+      responses:
+        '200':
+          description: >
+            {configured, events: [{id, app, kind, title, episodes, at, release, quality,
+            languages, indexer, message}], health: [{app, level, source, message}],
+            attention: [{app, download_id, title, episodes, state, message}], errors, generated_at}
 
   /api/media/overview:
     get:

@@ -74,6 +74,9 @@ DEFAULT_CONFIG: Dict = {
     },
     "quiet_hours": {"enabled": True, "start": "23:00", "end": "07:00"},
     "daily_summary": {"enabled": False, "time": "08:00"},
+    # "Ready to watch on the TV" for the household (plan section 9.6): its own ntfy topic or
+    # Telegram chat, sent with the admin channel's server, token or bot.
+    "family": {"enabled": False, "ntfy_topic": "", "telegram_chat_id": "", "include_episodes": True},
 }
 
 RULE_INFO = {
@@ -206,12 +209,29 @@ def apply_update(current: Dict, update: Dict) -> Dict:
                 new[block]["enabled"] = bool(value)
             elif key in ("start", "end", "time") and key in new[block]:
                 new[block][key] = _hhmm(value)
+    for key, value in (update.get("family") or {}).items():
+        if key in ("enabled", "include_episodes"):
+            new["family"][key] = bool(value)
+        elif key in ("ntfy_topic", "telegram_chat_id"):
+            new["family"][key] = str(value).strip()
     ntfy = new["channels"]["ntfy"]
     if ntfy["enabled"] and not ntfy["topic"]:
         raise ValueError("ntfy needs a topic")
-    if ntfy["topic"] and (len(ntfy["topic"]) < 12 or not ntfy["topic"].replace("-", "").replace("_", "").isalnum()):
-        raise ValueError("ntfy topic: at least 12 letters, digits, - or _ (anyone who knows it can read the alerts)")
+    for label, topic in (("ntfy topic", ntfy["topic"]), ("Family ntfy topic", new["family"]["ntfy_topic"])):
+        if topic and not _topic_ok(topic):
+            raise ValueError(f"{label}: at least 12 letters, digits, - or _ (anyone who knows it can read the messages)")
+    family = new["family"]
+    if family["ntfy_topic"] and family["ntfy_topic"] == ntfy["topic"]:
+        raise ValueError("Family ntfy topic must differ from the alerts topic")
+    if family["telegram_chat_id"] and not new["channels"]["telegram"]["bot_token"]:
+        raise ValueError("Family Telegram chat: add the Telegram bot token under Channels first")
+    if family["enabled"] and not (family["ntfy_topic"] or family["telegram_chat_id"]):
+        raise ValueError("Family notifications need an ntfy topic or a Telegram chat id")
     return new
+
+
+def _topic_ok(topic: str) -> bool:
+    return len(topic) >= 12 and topic.replace("-", "").replace("_", "").isalnum()
 
 
 # ---------------------------------------------------------------- channels
@@ -287,6 +307,26 @@ def deliver(config: Dict, msg: Outgoing, only: Optional[str] = None, senders=Non
         except Exception as exc:  # network, SMTP, DNS...
             results[name] = str(exc)[:200]
     return results
+
+
+def family_channels(config: Dict) -> Dict[str, Dict]:
+    """The admin channels' settings with the family topic or chat swapped in (enabled or not:
+    the household may use a different app than the admin)."""
+    fam = config.get("family") or {}
+    out = {}
+    if fam.get("ntfy_topic"):
+        out["ntfy"] = dict(config["channels"]["ntfy"], topic=fam["ntfy_topic"], enabled=True)
+    if fam.get("telegram_chat_id") and config["channels"]["telegram"].get("bot_token"):
+        out["telegram"] = dict(config["channels"]["telegram"], chat_id=fam["telegram_chat_id"], enabled=True)
+    return out
+
+
+def deliver_family(config: Dict, msg: Outgoing, senders=None) -> Dict[str, str]:
+    """Sends to the family topic and chat. Returns {channel: "" or error}."""
+    channels = family_channels(config)
+    if not channels:
+        return {"family": "not configured"}
+    return deliver({"channels": channels}, msg, senders=senders)
 
 
 # ---------------------------------------------------------------- engine
