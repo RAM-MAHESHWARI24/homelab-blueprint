@@ -48,7 +48,9 @@ To check a TV: play a sample of the codec from the share and watch for stutter o
 
 ## 5. Resume files
 
-Nova writes `<name>.archos.resume.xml` beside a file you stopped watching. After an upgrade replaces the video, the old resume file stays behind; it is harmless and small, and can be deleted.
+Nova writes a hidden `.<name>.<n>.archos.resume.xml` beside each video it played: where it stopped, and when. A video played to the end is marked as finished.
+
+The Control Hub reads these files for **Apps → Requests & Cleanup → Watched and can go**: films and whole seasons finished on the TVs more than 30 days ago, which you can delete through Radarr or Sonarr in one step (they go to the recycle bin and are not downloaded again), or tag `keep`. After an upgrade replaces a video, the old resume file stays behind and still counts: a film is watched when any resume file in its folder says so, an episode when one with the same `SxxEyy` does. So leave the resume files in place; they are small, and deleting them makes a watched title look unwatched.
 
 ## 6. Naming and browsing
 
