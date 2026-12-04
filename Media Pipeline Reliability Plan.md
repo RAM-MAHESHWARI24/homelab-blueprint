@@ -64,7 +64,7 @@ Update this table when a phase lands.
 | 1 | Profile pack replacing Recyclarr, plus the Setup Wizard step | Done 2026-11-28: merged with revision 4 and the untagged-language fix, deployed and migrated on the live server by an agent with the owner's approval (live record in the [notes](#phase-1-implementation-notes)) | `feat/mediaserver-profile-pack`, [PR #89](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/89) |
 | 2 | Download Doctor: stuck downloads, compact replacement, sweeps | Split in two. Done 2026-11-29. **2a** (stuck downloads, daily sweep, monthly prune) and **2b** (compact replacement and space report; Appendix K items 4 and 5 confirmed live) are merged and deployed. Watch-only on the live server until 2026-12-05; the gate's first real compact replacement (*Succession* S01) follows | `feat/download-doctor`, [PR #93](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/93); `feat/compact-replacement`, [PR #94](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/94) |
 | 3 | Control Hub (seven PRs) | Done. PR 1 (media keys, deletes through the apps, download names and health; section 9.1, D3, D4, D6) and PR 2 (unified queue and Doctor card, section 9.2): merged and deployed 2026-11-29 ([notes](#phase-3-implementation-notes)). PR 3 (release profiles card, drift checks, the per-title Family switch and the alert rules; sections 9.3 and 9.8): merged and deployed 2026-11-29. The only open item is the Usenet Blackhole clients (D11), shown on the card as a manual step (still open on 2026-12-02). PR 4 (now playing on the TVs and the Sleep Guard open-file check; section 9.5, D5): merged and deployed 2026-12-03 ([notes](#phase-3-implementation-notes)). PR 5 (library insights and the indexer scoreboard; section 9.4): merged and deployed 2026-12-03. PR 6 (activity feed and family notifications; section 9.6): merged and deployed 2026-12-03. PR 7 (request tracker and cleanup suggestions; section 9.7): merged and deployed 2026-12-03; three fixes found in its live check follow on `fix/hub-followups-pr7` | [PR #95](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/95), [PR #96](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/96), [PR #98](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/98), [PR #100](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/100), [PR #101](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/101), [PR #102](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/102), [PR #103](https://github.com/RAM-MAHESHWARI24/homelab-blueprint/pull/103) |
-| 4 | Housekeeping | Not started | — |
+| 4 | Housekeeping | In progress. D11–D13 in the profile pack: in review on `feat/pack-app-hygiene`. D14 was already done in Phase 1. D10 is not needed (Play Store updates). Next: D9 (Jellyfin) once the server is back | — |
 
 ### What to read for each phase
 
@@ -1338,12 +1338,12 @@ New endpoints, to document in `apps/control-hub/docs/openapi.yaml`:
 | D7 | No recycle bin in Radarr or Sonarr | 145 episode and 43 movie file deletions in the history window | Section 5.5 | Medium |
 | D8 | Recyclarr runs outside the repo; README asks users to set it up by hand; a second, unused `recyclarr.yml` in appdata uses unsupported inline syntax | User crontab line; module README; stale file | Section 5.9 | Medium |
 | D9 | Jellyfin background work for a server nobody plays from | Trickplay and chapter-image extraction already off; `SaveLocalMetadata` off; real-time monitoring not set explicitly | Check real-time monitoring and the scan schedule; keep `SaveLocalMetadata` off | Low |
-| D10 | Nova isn't kept up to date | Not in the TV auto-updater's managed apps | Section 7 | Medium |
+| D10 | Nova isn't kept up to date | Not in the TV auto-updater's managed apps | Section 7. **Not needed** (owner, 2026-12-04): the TVs update Nova from the Play Store | Medium |
 | D16 | Radarr doesn't write NFO files for Nova | Kodi (XBMC) / Emby metadata disabled in Radarr (enabled in Sonarr) | Turn it on (section 5.5) | Medium |
 | D17 | Two films on disk have the wrong audio | *Quantum of Solace*: German-only (Ozlem upload). *Casino Royale*: a RiffTrax commentary release (three English tracks) | Replace both after the profiles are fixed (Phase 0) | Medium |
-| D11 | Usenet Blackhole clients pointing into the media tree | Radarr and Sonarr download clients | Remove | Low |
-| D12 | 18 movies with minimum availability `tba` | Radarr movie list | Set `Released` | Low |
-| D13 | Allowed Hosts warnings in all three apps | Health endpoints | Section 5.5 | Low |
+| D11 | Usenet Blackhole clients pointing into the media tree | Radarr and Sonarr download clients | Remove. **Fixed** in Phase 4: `profiles apply` switches them off | Low |
+| D12 | 18 movies with minimum availability `tba` | Radarr movie list | Set `Released`. **Fixed** in Phase 4 by `profiles apply` (Seerr already adds films as `released`) | Low |
+| D13 | Allowed Hosts warnings in all three apps | Health endpoints | Section 5.5. **Fixed** in Phase 4: `profiles apply` sets Authentication Required to *Enabled* where a Forms login exists (owner's choice, 2026-12-04), instead of an Allowed Hosts list | Low |
 | D14 | `setup_sonarr_season_preference.py` (removed in Phase 1) uses `requests` and regex season formats | Script source | Retire it (TRaSH Season Pack in the pack) | Low |
 | D15 | Jellyfin hardware acceleration off with a render node present | `encoding.xml` says `none`; compose `devices:` commented out | Only if Jellyfin playback is used | Low |
 
@@ -1457,8 +1457,10 @@ Each PR runs the Control Hub unit, Playwright and axe-core suites and updates th
 
 ### Phase 4: housekeeping
 
-- Jellyfin trimming (D9); Nova in the TV auto-updater (D10); Bazarr providers.
-- Usenet cruft, `tba` availability, Allowed Hosts (D11–D13); retire the season-preference script (D14).
+- Jellyfin trimming (D9); Bazarr providers. Nova in the TV auto-updater (D10) is dropped: the TVs keep Nova up to date through the Play Store.
+- Usenet cruft, `tba` availability, Allowed Hosts (D11–D13): part of the profile pack, so `apply` and the Control Hub's Re-apply fix them and the drift check notices them coming back. The season-preference script (D14) was retired in Phase 1.
+
+**Why D13 requires the login instead of filling Allowed Hosts.** Radarr's source (`AllowedHostsCheck`, `ConfigureHostFilteringOptions`) shows that the warning clears either way. But an Allowed Hosts list only takes effect when the app restarts, and every name not on it gets HTTP 400. `localhost`, loopback and the container's own hostname are always allowed. The LAN IP, the server's hostname and the Tailscale name would all have to be listed, and a later address change would lock browsers out at the next restart. Requiring the login has no such failure mode, and API-key callers (the hub, Prowlarr, Seerr, Bazarr) are unaffected. The host settings round-trip unchanged, as the app's own Settings page does; their GET carries the stored password hash, so the pack reports only the status and validation messages.
 - Optional VPN with port forwarding (decision 9).
 
 ---

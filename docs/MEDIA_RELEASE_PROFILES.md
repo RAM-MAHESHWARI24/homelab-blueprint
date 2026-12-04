@@ -189,6 +189,8 @@ What `apply` changes, and nothing else:
 * the `1080p Compact` and `1080p Family` profiles (updated in place, so Seerr's profile IDs stay valid);
 * size limits for the qualities listed above;
 * Radarr's soft-subtitle whitelist (merged, never shrunk); the recycle bin (`/data/media/.recycle`, 7 days) only if none is set; the default delay profile's "bypass if score ≥ 4000"; **Redownload Failed** and **Redownload Failed from Interactive Search** on (Download clients; the Download Doctor's replacements rely on them);
+* app hygiene in Radarr and Sonarr: an enabled **Usenet Blackhole** or Torrent Blackhole download client is switched off (not deleted, so it can be switched back on), and Radarr films whose minimum availability is `tba` are set to `released` (`tba` counts a film as available before it is even announced, so it is searched far too early);
+* **the login is required on the local network too** (Radarr, Sonarr and Prowlarr → Settings → General → Authentication Required: *Enabled*), when the app has a Forms login. This clears the *"Allowed Hosts is not configured"* warning without a host list, which would refuse the browser with HTTP 400 after the server's address changes. Browsers ask for the app's login once; the Control Hub, Prowlarr, Seerr and Bazarr use API keys and are not affected;
 * Prowlarr: Full Sync on the Radarr and Sonarr links, minimum seeders 4 on the default app profile, and a `Live seeders` app profile (minimum 2) to assign to indexers with accurate counts;
 * qBittorrent: the seeding, queue, schedule, tracker and excluded-file settings below, and the `radarr` and `tv-sonarr` categories.
 
@@ -197,8 +199,8 @@ What `apply` changes, and nothing else:
 The installer schedules `profiles check` every 30 minutes (`/etc/cron.d/mediaserver-profiles`, read-only). It writes `/var/lib/homelab/media-profiles/status.json` (no secrets), which the **Release Profiles** card on Control Hub → Apps shows:
 
 * the pack version, your choices and the last re-apply;
-* **Differences Re-apply fixes**: anything `apply` would change. That covers the quality order, every score, the Radarr profile language (`Any`), the soft-subtitle whitelist, size limits, Prowlarr Full Sync and minimum seeders, Redownload Failed, the recycle bin, the delay profile and the qBittorrent settings;
-* **Needs a manual step**, with the step. These are things `apply` never touches: the old `1080p Balanced` profiles and pre-pack formats (`profiles migrate` removes them), an enabled **Usenet Blackhole** or Torrent Blackhole download client, and any profile whose minimum score no release can reach (its titles never download).
+* **Differences Re-apply fixes**: anything `apply` would change. That covers the quality order, every score, the Radarr profile language (`Any`), the soft-subtitle whitelist, size limits, Prowlarr Full Sync and minimum seeders, Redownload Failed, the recycle bin, the delay profile, blackhole clients, `tba` availability, the login requirement and the qBittorrent settings;
+* **Needs a manual step**, with the step. These are things `apply` never touches: the old `1080p Balanced` profiles and pre-pack formats (`profiles migrate` removes them), any profile whose minimum score no release can reach (its titles never download), and an app with no login (set Authentication to *Forms* with a username and password in its Settings → General, then Re-apply). An app behind a reverse proxy's login (*External*) or single sign-on is left alone.
 
 **Check now** runs the check at once; **Re-apply** applies the pack with your current choices. Both go through the root helper `/usr/local/sbin/homelab-media-profiles` (one sudoers line each), because the pack needs the apps' API keys and the qBittorrent login. Their logs are `check.log` and `apply.log` in the same folder.
 
