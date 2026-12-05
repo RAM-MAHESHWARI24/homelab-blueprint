@@ -329,7 +329,17 @@ def sync_all_blueprint_envs(base_dir: str, config: Dict[str, Any], env_dir: Opti
             except json.JSONDecodeError:
                 tv_data = {}
 
+        tv_target = (out_dir / "tv-autoupdater.json") if out_dir else (tv_dir / "config.json")
         tv_ips = config.get("tv_ips", [])
+        if not tv_ips and tv_target.is_file():
+            # The template ships no TVs. Keep the ones an earlier render or the owner put in,
+            # so re-rendering on an upgrade or a settings change never drops a configured TV.
+            try:
+                existing = json.loads(tv_target.read_text(encoding="utf-8")).get("target_profiles")
+            except (OSError, ValueError, AttributeError):
+                existing = None
+            if isinstance(existing, list) and existing:
+                tv_data["target_profiles"] = existing
         if tv_ips:
             tv_data["target_profiles"] = [
                 {
@@ -342,7 +352,6 @@ def sync_all_blueprint_envs(base_dir: str, config: Dict[str, Any], env_dir: Opti
                 for idx, ip in enumerate(tv_ips)
             ]
 
-        tv_target = (out_dir / "tv-autoupdater.json") if out_dir else (tv_dir / "config.json")
         write_env_file(str(tv_target), json.dumps(tv_data, indent=2) + "\n", mode=stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP)
         if out_dir:
             _link_into_module(tv_target, tv_dir, "config.json")
