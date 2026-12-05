@@ -1,0 +1,101 @@
+{
+  "owner_id": "00000000-0000-0000-0000-000000000001",
+  "api_base_url": "http://127.0.0.1:2283",
+  "postgres_container": "immich_postgres",
+  "postgres_user": "postgres",
+  "postgres_db": "immich",
+  "timezone_offset": "+00:00",
+  "albums": [
+    {
+      "album_id": "00000000-0000-0000-0000-000000000101",
+      "album_name": "Trips / Summer 2025",
+      "folder_prefix": "/mnt/photos/Library/Trips/Summer 2025/",
+      "spaces": [
+        "All Photos > Trips",
+        "Family Memories > Trips"
+      ]
+    }
+  ],
+  "watch_roots": [
+    {
+      "root_path": "/mnt/photos/Library/Trips/",
+      "name_prefix": "Trips / ",
+      "ignore_subdirs": [],
+      "spaces": [
+        {
+          "space_id": "00000000-0000-0000-0000-000000000201",
+          "folder_id": "00000000-0000-0000-0000-000000000301",
+          "label": "Family Memories > Trips"
+        },
+        {
+          "space_id": "00000000-0000-0000-0000-000000000202",
+          "folder_id": "00000000-0000-0000-0000-000000000302",
+          "label": "All Photos > Trips"
+        }
+      ]
+    },
+    {
+      "root_path": "/mnt/photos/Library/Events/Weddings/",
+      "name_prefix": "Weddings / ",
+      "ignore_subdirs": [],
+      "spaces": [
+        {
+          "space_id": "00000000-0000-0000-0000-000000000201",
+          "folder_id": "00000000-0000-0000-0000-000000000303",
+          "label": "Family Memories > Events > Weddings"
+        }
+      ]
+    },
+    {
+      "root_path": "/mnt/photos/Library/Events/",
+      "name_prefix": "Events / ",
+      "ignore_subdirs": [
+        "Weddings"
+      ],
+      "spaces": [
+        {
+          "space_id": "00000000-0000-0000-0000-000000000201",
+          "folder_id": "00000000-0000-0000-0000-000000000304",
+          "label": "Family Memories > Events"
+        }
+      ]
+    }
+  ],
+  "extractor": {
+    "owner_user": "",
+    "owner_group": "",
+    "phone_folders": {
+      "alice": {
+        "label": "Alice Phone",
+        "path": "/mnt/photos/Library/Phones/Alice/Camera/"
+      },
+      "bob": {
+        "label": "Bob Phone",
+        "path": "/mnt/photos/Library/Phones/Bob/Camera/"
+      }
+    },
+    "categories": {
+      "trips": {
+        "aliases": ["trip"],
+        "root": "/mnt/photos/Library/Trips",
+        "library_ids": ["00000000-0000-0000-0000-000000000401"],
+        "album_prefix": "Trips / ",
+        "spaces": "Family Memories > Trips, All Photos > Trips"
+      },
+      "events": {
+        "aliases": ["event"],
+        "root": "/mnt/photos/Library/Events",
+        "library_ids": ["00000000-0000-0000-0000-000000000401"],
+        "album_prefix": "Events / ",
+        "spaces": "Family Memories > Events, All Photos > Events"
+      },
+      "weddings": {
+        "aliases": ["wedding"],
+        "root": "/mnt/photos/Library/Events/Weddings",
+        "library_ids": ["00000000-0000-0000-0000-000000000401"],
+        "album_prefix": "Weddings / ",
+        "spaces": "Family Memories > Events > Weddings, All Photos > Events > Weddings"
+      }
+    }
+  }
+}
