@@ -90,7 +90,7 @@ Without the Control Hub, list the TVs in `target_profiles` yourself. `match_mode
 ```json
 {
   "subnet_prefix": "192.168.1",
-  "dhcp_scan_range": [32, 100],
+  "dhcp_scan_range": [1, 254],
   "target_profiles": [
     {
       "id": "first_floor_tv",
@@ -102,6 +102,8 @@ Without the Control Hub, list the TVs in `target_profiles` yourself. `match_mode
   ]
 }
 ```
+
+`dhcp_scan_range` is where the updater looks for a known TV whose DHCP address changed (default: the whole /24). Every scheduled run checks each active TV at its last address, and at most once an hour looks for the ones that do not answer, so the dashboard follows a TV to its new address even when it has nothing to install. The Control Hub's **Scan LAN** always sweeps the whole /24.
 
 The installer renders this file as `/etc/homelab/tv-autoupdater.json`. Re-rendering it (on an upgrade or a settings change) keeps the TVs already listed there.
 

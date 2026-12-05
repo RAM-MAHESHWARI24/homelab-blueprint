@@ -117,7 +117,11 @@ def _detect_default_subnet_prefix() -> str:
 
 
 DHCP_SUBNET_PREFIX = _detect_default_subnet_prefix()
-DHCP_SCAN_RANGE = (32, 100)
+# Hosts swept when a TV is no longer at its last address. The whole /24 by default: a
+# router hands out addresses anywhere in it, and an open-port check of 254 hosts takes seconds.
+DHCP_SCAN_RANGE = (1, 254)
+# How often a scheduled run looks for TVs that left their last address (seconds).
+REDISCOVERY_INTERVAL_SEC = 3600
 
 # Optional user configuration override via config.json
 if CONFIG_FILE.exists():
@@ -414,13 +418,15 @@ def scan_lan_adb_devices(port: int = 5555) -> list:
         if known_ip:
             known_by_ip[known_ip] = p
 
-    candidates = [f"{DHCP_SUBNET_PREFIX}.{i}" for i in range(DHCP_SCAN_RANGE[0], DHCP_SCAN_RANGE[1] + 1)]
+    # The wizard's scan always covers the whole /24: a new TV can be anywhere in it, and
+    # dhcp_scan_range only narrows the scheduled search for known TVs.
+    candidates = [f"{DHCP_SUBNET_PREFIX}.{i}" for i in range(1, 255)]
     for known_ip in known_by_ip:
         if known_ip not in candidates:
             candidates.insert(0, known_ip)
 
     with ThreadPoolExecutor(max_workers=32) as executor:
-        hits = list(executor.map(lambda ip: is_port_open(ip, port, timeout=0.35), candidates))
+        hits = list(executor.map(lambda ip: is_port_open(ip, port, timeout=0.6), candidates))
 
     results = []
     for ip, is_open in zip(candidates, hits, strict=False):
@@ -1257,6 +1263,37 @@ def process_manual_incoming(online_tvs: list):
             except Exception as e:
                 log.warning(f"Failed to archive {apk_path.name}: {e}")
 
+def rediscover_moved_tvs(state: dict, now: float = None) -> list:
+    """Finds TVs that no longer answer at their last address, at most once per interval.
+
+    Only TVs with pending updates are searched for before installing, so a TV that was up to
+    date when its DHCP address changed stayed "offline" on the dashboard for good. This looks
+    for every active TV that does not answer at its cached address and records the new one.
+    Returns the ids of TVs found at a new address."""
+    now = time.time() if now is None else now
+    if now - float(state.get("last_rediscovery", 0) or 0) < REDISCOVERY_INTERVAL_SEC:
+        return []
+    cached_ips = load_cached_ips()
+    missing = []
+    for p in get_target_profiles():
+        if p.get("paused"):
+            continue
+        ip = cached_ips.get(p["id"], p.get("default_ip"))
+        if not ip or not is_port_open(ip, p.get("port", 5555), timeout=0.5):
+            missing.append(p["id"])
+    state["last_rediscovery"] = now
+    save_state(state)
+    if not missing:
+        return []
+    before = dict(cached_ips)
+    found = discover_online_tvs(target_profile_ids=missing)
+    moved = [d["id"] for d in found if before.get(d["id"]) != d["ip"]]
+    for d in found:
+        if d["id"] in moved:
+            log.info(f"{d['name']} moved from {before.get(d['id'])} to {d['ip']}")
+    return moved
+
+
 def run_opportunistic_deployment(
     state: dict,
     force_upstream: bool = False,
@@ -1268,6 +1305,13 @@ def run_opportunistic_deployment(
     """Main execution loop for both cron (15-min) and manual runs with force control."""
     # Step 1: Upstream Sync (Daily or on demand)
     sync_upstream_if_needed(state, force=force_upstream)
+
+    # Step 1b: re-find TVs whose DHCP address changed, even when nothing is pending
+    if target_device_id is None:
+        try:
+            rediscover_moved_tvs(state)
+        except Exception as e:
+            log.warning(f"Looking for moved TVs failed: {e}")
 
     # Step 2: Evaluate pending work across target TVs
     pending_devices = evaluate_pending_work(
