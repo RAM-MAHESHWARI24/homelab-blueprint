@@ -2,11 +2,14 @@
 # Action current by opening pull requests. Images are pinned to version tags in
 # the compose files (no :latest), so updates arrive as reviewable PRs instead
 # of silently changing on a Watchtower schedule.
+#
+# Every PR targets develop: main only receives release merges (AGENTS.md 5.1).
 version: 2
 updates:
   # Container images in each module's compose file
   - package-ecosystem: "docker-compose"
     directory: "/apps/mediaserver"
+    target-branch: "develop"
     schedule:
       interval: "weekly"
       day: "monday"
@@ -25,6 +28,7 @@ updates:
 
   - package-ecosystem: "docker-compose"
     directory: "/apps/noodle-gallery"
+    target-branch: "develop"
     schedule:
       interval: "weekly"
       day: "monday"
@@ -43,6 +47,7 @@ updates:
 
   - package-ecosystem: "docker"
     directory: "/apps/control-hub"
+    target-branch: "develop"
     schedule:
       interval: "weekly"
     ignore:
@@ -55,6 +60,7 @@ updates:
   # Python requirements
   - package-ecosystem: "pip"
     directory: "/apps/control-hub"
+    target-branch: "develop"
     schedule:
       interval: "weekly"
     groups:
@@ -64,12 +70,14 @@ updates:
 
   - package-ecosystem: "pip"
     directory: "/apps/immich-face-xmp-exporter"
+    target-branch: "develop"
     schedule:
       interval: "weekly"
     labels: ["dependencies", "python"]
 
   - package-ecosystem: "pip"
     directory: "/apps/tv-autoupdater"
+    target-branch: "develop"
     schedule:
       interval: "weekly"
     labels: ["dependencies", "python"]
@@ -77,6 +85,7 @@ updates:
   # Workflow actions
   - package-ecosystem: "github-actions"
     directory: "/"
+    target-branch: "develop"
     schedule:
       interval: "monthly"
     labels: ["dependencies", "ci"]
