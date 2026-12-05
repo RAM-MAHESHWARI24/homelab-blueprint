@@ -79,11 +79,13 @@ The **TV auto-updater** moves all downloading, version diffing, and scheduling t
 5. Check "Always allow from this computer" on the TV screen.
 
 ### 3. Configuration
-Copy `config.example.json` to `config.json` and specify your initial TV device profiles (additional TVs edited via the Control Hub are stored in `STATE_DIR/tv_profiles.json`):
+Copy `config.example.json` to `config.json`. It ships with **no TVs**: add each one with the Control Hub's **Add-a-TV** wizard, which stores it in `STATE_DIR/tv_profiles.json` together with the name you give it. Once that file exists it is the TV list, and the dashboard's rename, pause and remove act on it.
 ```bash
 cp config.example.json config.json
 nano config.json
 ```
+
+Without the Control Hub, list the TVs in `target_profiles` yourself. `match_models` is what the TV reports as `ro.product.model` or `ro.product.device` (lower case); the updater uses it to find a TV again after its DHCP address changes:
 
 ```json
 {
@@ -91,22 +93,17 @@ nano config.json
   "dhcp_scan_range": [32, 100],
   "target_profiles": [
     {
-      "id": "living_room_tv",
-      "name": "Living Room TV",
+      "id": "first_floor_tv",
+      "name": "First floor",
       "match_models": ["mibox4", "oneday"],
       "default_ip": "192.168.1.150",
-      "port": 5555
-    },
-    {
-      "id": "bedroom_tv",
-      "name": "Bedroom TV",
-      "match_models": ["mitv-axfr0", "rango", "mitv"],
-      "default_ip": "192.168.1.151",
       "port": 5555
     }
   ]
 }
 ```
+
+The installer renders this file as `/etc/homelab/tv-autoupdater.json`. Re-rendering it (on an upgrade or a settings change) keeps the TVs already listed there.
 
 ### 4. Running
 * **Check Cluster Status:**
@@ -130,8 +127,8 @@ nano config.json
 
 ## 🖥️ Live Monitoring on Control Hub
 Android TV fleet status is integrated directly into [Control Hub](https://github.com/RAM-MAHESHWARI24/control-hub) (set `TV_UPDATER_DIR` and `TV_UPDATER_PY` in its `.env`):
-* **Living Room & Bedroom TV Card:** Visual status indicators (`UP TO DATE`, `PENDING`, `OFFLINE`).
-* **Names:** each TV is shown by its nickname, or by the model it reports (`ro.product.manufacturer` + `ro.product.model`, for example "Xiaomi MIBOX4"). Hover over the name for a summary; click it for the full details (codename, Android version, the TV's own device name, address, last seen) and to rename it. The updater stores what each TV reports in `device_info.json` (refreshed every 6 hours while online) and the Control Hub stores nicknames in `nicknames.json`, both in `TV_AUTOUPDATER_STATE_DIR`.
+* **TV card:** one row per TV, with visual status indicators (`UP TO DATE`, `PENDING`, `OFFLINE`).
+* **Names:** each TV is shown by its nickname (the name given in the Add-a-TV wizard or a later rename), or by the model it reports (`ro.product.manufacturer` + `ro.product.model`, for example "Xiaomi MIBOX4"). Hover over the name for a summary; click it for the full details (codename, Android version, the TV's own device name, address, last seen) and to rename it. The updater stores what each TV reports in `device_info.json` (refreshed every 6 hours while online) and the Control Hub stores nicknames in `nicknames.json`, both in `TV_AUTOUPDATER_STATE_DIR`.
 * **Offline TVs** show the versions from when they were last seen, marked as such.
 * **Active Version Tracking:** Displays target vs installed versionCodes for SmartTube, CloudStream, and custom sideloads.
 * **1-Click Sync:** Trigger updates or inspect ADB logs directly from the browser without opening SSH.

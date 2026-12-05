@@ -71,23 +71,9 @@ for _d in (CACHE_DIR, INCOMING_DIR, INSTALLED_DIR):
 # Upstream check cooldown (24 hours in seconds)
 UPSTREAM_CHECK_INTERVAL_SEC = 24 * 3600
 
-# Target TV Profiles (Identified by permanent hardware model properties)
-TARGET_PROFILES = [
-    {
-        "id": "living_room_tv",
-        "name": "Living Room TV",
-        "match_models": ["mibox4", "oneday"],
-        "default_ip": "192.168.1.150",
-        "port": 5555,
-    },
-    {
-        "id": "bedroom_tv",
-        "name": "Bedroom TV",
-        "match_models": ["mitv-axfr0", "rango", "mitv"],
-        "default_ip": "192.168.1.151",
-        "port": 5555,
-    },
-]
+# Target TV profiles. None are built in: TVs come from the Control Hub's Add-a-TV wizard
+# (STATE_DIR/tv_profiles.json) or from target_profiles in config.json.
+TARGET_PROFILES: list = []
 
 # Sideloaded Apps Managed by the System
 MANAGED_APPS = [
@@ -207,11 +193,14 @@ def mark_incompatible(apk_name: str, reason: str = ""):
             pass
 
 def load_state() -> dict:
+    # The live profile list (tv_profiles.json when present), so a TV removed on the
+    # dashboard does not come back from config.json's defaults.
+    profiles = get_target_profiles()
     default_state = {
         "last_upstream_check": 0,
         "upstream_apps": {},
         "devices": {
-            p["id"]: {"name": p["name"], "installed": {}} for p in TARGET_PROFILES
+            p["id"]: {"name": p["name"], "installed": {}} for p in profiles
         }
     }
     if STATE_FILE.exists():
@@ -221,7 +210,7 @@ def load_state() -> dict:
                 # Ensure all devices and fields exist
                 if "devices" not in data:
                     data["devices"] = default_state["devices"]
-                for p in TARGET_PROFILES:
+                for p in profiles:
                     if p["id"] not in data["devices"]:
                         data["devices"][p["id"]] = {"name": p["name"], "installed": {}}
                 if "upstream_apps" not in data:
@@ -248,7 +237,7 @@ def load_cached_ips() -> dict:
                 return json.load(f)
         except Exception:
             pass
-    return {p["id"]: p["default_ip"] for p in TARGET_PROFILES}
+    return {p["id"]: p["default_ip"] for p in get_target_profiles()}
 
 def save_cached_ips(cache: dict):
     try:
@@ -568,6 +557,12 @@ def add_tv_profile(name: str, ip: str, port: int = 5555, apps=None, probe: dict 
     profiles.append(profile)
     save_target_profiles(profiles)
 
+    # The name typed in the wizard is the user's name for this TV: store it as the
+    # nickname, which the dashboard shows ahead of the detected model.
+    names = load_nicknames()
+    names[pid] = clean_name
+    _write_json_atomic(NICKNAMES_FILE, names)
+
     cached_ips = load_cached_ips()
     cached_ips[pid] = clean_ip
     save_cached_ips(cached_ips)
@@ -607,11 +602,11 @@ def update_tv_profile(profile_id: str, name: str = None, ip: str = None, port=No
         if any(not ch.isprintable() for ch in clean_name):
             raise ValueError("TV name cannot contain control characters.")
         prof["name"] = clean_name
-        # Clear stale nickname override so the explicit rename shows cleanly
+        # The nickname is what the dashboard shows ahead of the detected model, so an
+        # explicit rename becomes the nickname too.
         names = load_nicknames()
-        if profile_id in names:
-            names.pop(profile_id, None)
-            _write_json_atomic(NICKNAMES_FILE, names)
+        names[profile_id] = clean_name
+        _write_json_atomic(NICKNAMES_FILE, names)
 
     if ip is not None:
         clean_ip = _valid_ipv4(ip)
@@ -650,6 +645,14 @@ def remove_tv_profile(profile_id: str) -> None:
     if profile_id in names:
         names.pop(profile_id, None)
         _write_json_atomic(NICKNAMES_FILE, names)
+    dev_info = _read_json(DEVICE_INFO_FILE, {})
+    if profile_id in dev_info:
+        dev_info.pop(profile_id, None)
+        _write_json_atomic(DEVICE_INFO_FILE, dev_info)
+    state = load_state()
+    if profile_id in state.get("devices", {}):
+        state["devices"].pop(profile_id, None)
+        save_state(state)
 
 
 def test_tv_connection(profile_id: str) -> dict:
@@ -1626,7 +1629,7 @@ def print_status(state: dict):
 
     print("\n--- TARGET TV INVENTORY ---")
     devices = state.get("devices", {})
-    for p in TARGET_PROFILES:
+    for p in get_target_profiles():
         pid = p["id"]
         dev_data = devices.get(pid, {})
         installed = dev_data.get("installed", {})

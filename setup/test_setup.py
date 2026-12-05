@@ -129,6 +129,37 @@ def test_photo_external_mount():
     print("  [OK] defaults /mnt/media:ro, overrides kept, bad values fall back")
 
 
+def test_tv_config_render():
+    """The TV config ships no made-up TVs, and a re-render keeps the TVs already configured."""
+    import shutil
+    import tempfile
+    sys.path.insert(0, str(REPO_ROOT / "apps" / "control-hub"))
+    from core.config_core.env_manager import sync_all_blueprint_envs
+
+    print("Testing the TV auto-updater config render...")
+    tmp = Path(tempfile.mkdtemp(prefix="tv_cfg_"))
+    try:
+        module = tmp / "apps" / "tv-autoupdater"
+        module.mkdir(parents=True)
+        shutil.copy(REPO_ROOT / "apps" / "tv-autoupdater" / "config.example.json", module / "config.example.json")
+        out = Path(sync_all_blueprint_envs(str(tmp), {})["tv_autoupdater_config"])
+        assert json.loads(out.read_text(encoding="utf-8"))["target_profiles"] == [], "a fresh install has no TVs"
+
+        mine = [{"id": "attic_tv", "name": "Attic", "match_models": ["r4"], "default_ip": "10.0.0.9", "port": 5555}]
+        data = json.loads(out.read_text(encoding="utf-8"))
+        data["target_profiles"] = mine
+        out.write_text(json.dumps(data), encoding="utf-8")
+        sync_all_blueprint_envs(str(tmp), {})
+        assert json.loads(out.read_text(encoding="utf-8"))["target_profiles"] == mine, "a re-render keeps configured TVs"
+
+        sync_all_blueprint_envs(str(tmp), {"tv_ips": ["10.0.0.7"]})
+        ids = [t["id"] for t in json.loads(out.read_text(encoding="utf-8"))["target_profiles"]]
+        assert ids == ["tv_1"], ids
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    print("  [OK] no built-in TVs, configured TVs kept, wizard IPs still win")
+
+
 def test_release_preferences():
     """Release preferences: defaults, validation, and upgrades that keep (or default off) the pack."""
     from setup.installer.release_prefs import normalize_release_prefs, supported_languages
@@ -347,6 +378,7 @@ def run_tests():
         test_schema_migrator_upgrade_default()
         test_photos_image_override()
         test_photo_external_mount()
+        test_tv_config_render()
         test_no_stdlib_shadowing()
         test_sudoers_template_sudo_rs()
 
