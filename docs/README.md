@@ -137,6 +137,8 @@ Find the most efficient entry point based on your current task:
   * *Why it matters:* Turn-key Docker Compose deployment guide, hardware transcoding overlays, and storage topography for the photo gallery stack.
 * **[Noodle Gallery Tools Standalone Repo](https://github.com/RAM-MAHESHWARI24/noodle-gallery-tools)**
   * *Why it matters:* Dedicated open-source repository containing the standalone Face-to-XMP Exporter, Shared Space Face Sync, and automated cloud backup scripts for existing Immich deployments.
+* **[Legacy VHS-to-DVD Restoration Findings](VHS_RESTORATION_FINDINGS.md)**
+  * *Why it matters:* Benchmarks and engineering lessons from testing FFmpeg, CNNs (`SPAN`, `2xVHS2HD`, `NMKD-Siax`), and video diffusion (`SeedVR2`) on 8 GB VRAM—showing why generative models alter facial identity and how to run identity-safe color, dropout, and border cleanup.
 
 ### 5. AI Pairing, Standards & Automated Testing
 

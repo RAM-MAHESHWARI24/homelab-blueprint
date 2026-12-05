@@ -118,6 +118,7 @@ Teardown reads the install manifest and removes only what the installer created.
 - [Release profiles and dual audio](docs/MEDIA_RELEASE_PROFILES.md)
 - [Download Doctor: stuck downloads and upgrade sweeps](docs/DOWNLOAD_DOCTOR.md)
 - [Playing over SMB with Nova Video Player](docs/SMB_PLAYBACK_WITH_NOVA.md)
+- [Legacy VHS-to-DVD restoration findings](docs/VHS_RESTORATION_FINDINGS.md)
 - [Releasing and the module repositories](docs/RELEASING.md)
 - [Test report](docs/V2_TEST_REPORT.md)
 - [Changelog](CHANGELOG.md)
