@@ -1,0 +1,487 @@
+#!/usr/bin/env python3
+"""
+homelab-photo-albums: audited root helper for Control Hub Photo Album Auto-Sync
+and Time-Window Extraction.
+
+Installed to /usr/local/sbin by the blueprint installer and invoked by the
+unprivileged Control Hub service through a single sudoers rule because:
+  * /etc/homelab/noodle-gallery-sync.env is 0600 root:root
+  * /etc/cron.d/immich-album-sync is root-owned
+  * Moving phone camera media & .xmp sidecars requires filesystem ownership rights
+
+Allowed subcommands (strict dispatch; no arbitrary flags or paths):
+    homelab-photo-albums sync
+    homelab-photo-albums schedule <enable|disable> <15|30|60|360>
+    homelab-photo-albums extract-apply <job-uuid>
+"""
+
+from __future__ import annotations
+
+import datetime
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+ETC_DIR = Path(os.environ.get("HOMELAB_ETC_DIR", "/etc/homelab"))
+STATE_ROOT = Path(os.environ.get("HOMELAB_STATE_DIR", "/var/lib/homelab"))
+ALBUM_STATE_DIR = Path(os.environ.get("PHOTO_ALBUM_STATE_DIR", str(STATE_ROOT / "photo-albums")))
+STATUS_FILE = Path(os.environ.get("PHOTO_ALBUM_STATUS_FILE", str(ALBUM_STATE_DIR / "status.json")))
+JOBS_DIR = Path(
+    os.environ.get("PHOTO_ALBUM_JOBS_DIR", str(STATE_ROOT / "control-hub" / "photo-album-jobs"))
+)
+LOCK_FILE = Path(os.environ.get("PHOTO_ALBUM_LOCK_FILE", str(STATE_ROOT / "immich-album-sync.lock")))
+LOG_FILE = Path(os.environ.get("PHOTO_ALBUM_LOG_FILE", str(STATE_ROOT / "immich-album-sync.log")))
+CRON_FILE = Path(os.environ.get("PHOTO_ALBUM_CRON_FILE", "/etc/cron.d/immich-album-sync"))
+ENV_FILE = Path(os.environ.get("PHOTO_ALBUM_ENV_FILE", str(ETC_DIR / "noodle-gallery-sync.env")))
+ACTIVE_GUARD_FILE = Path(os.environ.get("PHOTO_ALBUM_ACTIVE_GUARD", "/run/homelab-photo-albums.active"))
+PYTHON = os.environ.get("PHOTO_ALBUM_PYTHON", "/usr/bin/python3")
+
+UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+INTERVAL_CRON = {
+    15: "*/15 * * * *",
+    30: "*/30 * * * *",
+    60: "0 * * * *",
+    360: "0 */6 * * *",
+}
+HISTORY_LIMIT = 30
+
+
+def _read_hub_env_key(key: str) -> str:
+    env_val = os.environ.get(key, "").strip()
+    if env_val:
+        return env_val
+    hub_env = ETC_DIR / "control-hub.env"
+    if not hub_env.is_file():
+        return ""
+    try:
+        for raw in hub_env.read_text(encoding="utf-8", errors="replace").splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            if k.strip() == key:
+                return v.strip().strip("'\"")
+    except OSError:
+        return ""
+    return ""
+
+
+def repo_root() -> Path:
+    env = (os.environ.get("HOMELAB_BLUEPRINT_ROOT") or os.environ.get("HOMELAB_INSTALL_DIR") or "").strip()
+    if env:
+        return Path(env)
+    here = Path(__file__).resolve()
+    if len(here.parents) >= 3 and (here.parents[2] / "apps" / "immich-face-xmp-exporter").is_dir():
+        return here.parents[2]
+    try:
+        value = str(
+            json.loads((STATE_ROOT / "installed.json").read_text(encoding="utf-8")).get("install_dir") or ""
+        ).strip()
+        if value:
+            return Path(value)
+    except (OSError, ValueError, AttributeError):
+        pass
+    return Path("/opt/homelab-blueprint")
+
+
+def resolve_map_file() -> Path:
+    explicit = _read_hub_env_key("PHOTO_ALBUM_MAP_FILE")
+    if explicit:
+        return Path(explicit)
+    for candidate in (Path("/opt/immich/scripts/album_folder_map.json"), ETC_DIR / "album_folder_map.json"):
+        if candidate.is_file():
+            return candidate
+    return ETC_DIR / "album_folder_map.json"
+
+
+def resolve_script(env_key: str, filename: str) -> Path:
+    explicit = _read_hub_env_key(env_key)
+    if explicit:
+        return Path(explicit)
+    opt_script = Path("/opt/immich/scripts") / filename
+    if opt_script.is_file():
+        return opt_script
+    return repo_root() / "apps" / "immich-face-xmp-exporter" / filename
+
+
+def atomic_write_text(path: Path, text: str, mode: int = 0o644) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        try:
+            os.chmod(tmp_path, mode)
+        except OSError:
+            pass
+        os.replace(tmp_path, path)
+    except Exception:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
+def atomic_write_json(path: Path, payload: Dict[str, Any], mode: int = 0o644) -> None:
+    atomic_write_text(path, json.dumps(payload, indent=2, ensure_ascii=False) + "\n", mode=mode)
+
+
+def merge_status_file(status_path: Path, summary: Dict[str, Any]) -> None:
+    history: List[Dict[str, Any]] = []
+    if status_path.is_file():
+        try:
+            prev = json.loads(status_path.read_text(encoding="utf-8"))
+            if isinstance(prev.get("history"), list):
+                history = prev["history"]
+        except (OSError, ValueError):
+            history = []
+
+    run_entry = {
+        "timestamp": summary.get("last_run") or datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "status": summary.get("status", "ok"),
+        "albums_created": int(summary.get("albums_created") or 0),
+        "assets_added": int(summary.get("assets_added") or 0),
+        "albums_touched": int(summary.get("albums_touched") or 0),
+        "errors": int(summary.get("errors") or 0),
+    }
+    history = [run_entry] + history[: HISTORY_LIMIT - 1]
+    payload = dict(summary)
+    payload["history"] = history
+    atomic_write_json(status_path, payload, mode=0o644)
+
+
+def sanitize_folder_name(raw_name: str) -> str:
+    name = str(raw_name or "").strip()
+    if not name:
+        raise ValueError("Album name cannot be empty.")
+    if any(sep in name for sep in ("/", "\\", "\x00")) or ".." in name or name.startswith("."):
+        raise ValueError("Album name must be a single folder name without '/', '\\', '..', or leading '.'.")
+    if len(name) > 120:
+        raise ValueError("Album name must be 120 characters or fewer.")
+    return name
+
+
+def _acquire_nonblocking_lock(lock_path: Path):
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    fh = open(lock_path, "a+", encoding="utf-8")
+    try:
+        import fcntl
+
+        fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except ImportError:
+        pass
+    except BlockingIOError:
+        fh.close()
+        return None
+    return fh
+
+
+def _release_lock(fh) -> None:
+    if fh is None:
+        return
+    try:
+        import fcntl
+
+        fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+    except (ImportError, OSError):
+        pass
+    try:
+        fh.close()
+    except OSError:
+        pass
+
+
+def _parse_last_json(stdout: str) -> Optional[Dict[str, Any]]:
+    text = (stdout or "").strip()
+    if not text:
+        return None
+    try:
+        parsed = json.loads(text)
+        return parsed if isinstance(parsed, dict) else None
+    except ValueError:
+        idx = text.rfind("{")
+        while idx != -1:
+            try:
+                parsed = json.loads(text[idx:])
+                if isinstance(parsed, dict):
+                    return parsed
+            except ValueError:
+                pass
+            idx = text.rfind("{", 0, idx)
+    return None
+
+
+def cmd_sync() -> Tuple[int, Dict[str, Any]]:
+    map_file = resolve_map_file()
+    sync_script = resolve_script("PHOTO_SYNC_SCRIPT", "sync_folder_albums.py")
+    if not map_file.is_file():
+        return 1, {"ok": False, "error": f"Album map config not found: {map_file}"}
+    if not sync_script.is_file():
+        return 1, {"ok": False, "error": f"Sync script not found: {sync_script}"}
+
+    lock_fh = _acquire_nonblocking_lock(LOCK_FILE)
+    if lock_fh is None:
+        return 4, {"ok": False, "locked": True, "error": "Another album sync or extraction is already running."}
+
+    try:
+        ALBUM_STATE_DIR.mkdir(parents=True, exist_ok=True)
+        try:
+            os.chmod(ALBUM_STATE_DIR, 0o755)
+        except OSError:
+            pass
+        cmd = [
+            PYTHON,
+            str(sync_script),
+            "--config",
+            str(map_file),
+            "--env-file",
+            str(ENV_FILE),
+            "--status-file",
+            str(STATUS_FILE),
+            "--json",
+        ]
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300, check=False)
+        parsed = _parse_last_json(proc.stdout)
+        if proc.returncode != 0:
+            err = (proc.stderr or proc.stdout or f"Sync failed with exit code {proc.returncode}").strip()[:300]
+            return 1, {"ok": False, "error": err, "summary": parsed}
+        return 0, {"ok": True, "summary": parsed or {}}
+    except subprocess.TimeoutExpired:
+        return 1, {"ok": False, "error": "Album sync timed out after 300 seconds."}
+    finally:
+        _release_lock(lock_fh)
+
+
+def cmd_schedule(mode: str, interval_raw: str) -> Tuple[int, Dict[str, Any]]:
+    mode_norm = mode.strip().lower()
+    if mode_norm not in ("enable", "disable"):
+        return 2, {"ok": False, "error": "mode must be 'enable' or 'disable'"}
+    try:
+        interval = int(interval_raw)
+    except ValueError:
+        return 2, {"ok": False, "error": "interval_minutes must be one of 15, 30, 60, 360"}
+    if interval not in INTERVAL_CRON:
+        return 2, {"ok": False, "error": "interval_minutes must be one of 15, 30, 60, 360"}
+
+    map_file = resolve_map_file()
+    sync_script = resolve_script("PHOTO_SYNC_SCRIPT", "sync_folder_albums.py")
+    cron_expr = INTERVAL_CRON[interval]
+    prefix = "" if mode_norm == "enable" else "# DISABLED: "
+
+    content = (
+        "# Sync newly scanned external-library photos from mapped folders into Noodle Gallery albums.\n"
+        f"# Config: {map_file}\n"
+        f"# Status: {STATUS_FILE}\n"
+        "SHELL=/bin/bash\n"
+        "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n"
+        f"{prefix}{cron_expr} root /usr/bin/flock -n {LOCK_FILE} "
+        f"{PYTHON} {sync_script} "
+        f"--config {map_file} "
+        f"--env-file {ENV_FILE} "
+        f"--status-file {STATUS_FILE} "
+        f">> {LOG_FILE} 2>&1\n"
+    )
+    atomic_write_text(CRON_FILE, content, mode=0o644)
+    return 0, {
+        "ok": True,
+        "enabled": mode_norm == "enable",
+        "interval_minutes": interval,
+        "cron_expr": cron_expr,
+    }
+
+
+def _now_iso() -> str:
+    return datetime.datetime.now(datetime.timezone.utc).isoformat()
+
+
+def cmd_extract_apply(job_id: str) -> Tuple[int, Dict[str, Any]]:
+    if not UUID_RE.match(job_id):
+        return 2, {"ok": False, "error": "Invalid job ID format."}
+
+    req_path = JOBS_DIR / f"{job_id}.request.json"
+    status_path = JOBS_DIR / f"{job_id}.json"
+    if not req_path.is_file():
+        return 1, {"ok": False, "error": f"Job request not found: {job_id}"}
+
+    def write_job(state: str, phase: str, **extra: Any) -> None:
+        payload: Dict[str, Any] = {
+            "job_id": job_id,
+            "status": state,
+            "phase": phase,
+            "updated_at": _now_iso(),
+        }
+        payload.update(extra)
+        atomic_write_json(status_path, payload, mode=0o644)
+
+    try:
+        req = json.loads(req_path.read_text(encoding="utf-8"))
+        if not isinstance(req, dict):
+            raise ValueError("Job request payload must be a JSON object.")
+    except (OSError, ValueError) as exc:
+        write_job("error", "failed", error=f"Invalid job payload: {exc}")
+        return 1, {"ok": False, "error": f"Invalid job payload: {exc}"}
+
+    map_file = resolve_map_file()
+    extract_script = resolve_script("PHOTO_EXTRACT_SCRIPT", "extract_to_album.py")
+    sync_script = resolve_script("PHOTO_SYNC_SCRIPT", "sync_folder_albums.py")
+    face_script = resolve_script("PHOTO_FACE_EXPORT_SCRIPT", "export_faces_to_xmp.py")
+
+    if not map_file.is_file() or not extract_script.is_file():
+        err = "Album map config or extract_to_album.py not found."
+        write_job("error", "failed", error=err)
+        return 1, {"ok": False, "error": err}
+
+    try:
+        cfg = json.loads(map_file.read_text(encoding="utf-8"))
+        extractor_cfg = cfg.get("extractor") or {}
+        categories = extractor_cfg.get("categories") or {}
+        phone_folders = extractor_cfg.get("phone_folders") or {}
+
+        category = str(req.get("category") or "").strip().lower()
+        if category not in categories:
+            raise ValueError(f"Unknown category: {category!r}")
+        name = sanitize_folder_name(str(req.get("name") or ""))
+        start = str(req.get("from") or "").strip()
+        end = str(req.get("to") or "").strip()
+        if not start or not end or len(start) > 120 or len(end) > 120:
+            raise ValueError("Both start and end boundaries are required.")
+
+        raw_phones = req.get("phones")
+        if raw_phones in (None, "", "all"):
+            phones_arg = "all"
+        elif isinstance(raw_phones, list):
+            cleaned = [str(p).strip() for p in raw_phones if str(p).strip()]
+            if not cleaned or any(p not in phone_folders for p in cleaned):
+                raise ValueError("One or more selected phones are invalid.")
+            phones_arg = ",".join(cleaned)
+        else:
+            raise ValueError("phones must be a list of phone keys or 'all'.")
+
+        pad_raw = req.get("pad_minutes")
+        pad_minutes: Optional[int] = None
+        if pad_raw is not None and pad_raw != "":
+            pad_minutes = int(pad_raw)
+            if not (0 <= pad_minutes <= 1440):
+                raise ValueError("pad_minutes must be between 0 and 1440.")
+    except (OSError, ValueError) as exc:
+        write_job("error", "failed", error=str(exc))
+        return 2, {"ok": False, "error": str(exc)}
+
+    lock_fh = _acquire_nonblocking_lock(LOCK_FILE)
+    if lock_fh is None:
+        err = "Another album sync or extraction is already running."
+        write_job("error", "locked", error=err)
+        return 4, {"ok": False, "locked": True, "error": err}
+
+    started_at = _now_iso()
+    try:
+        # Sleep Guard protection (ADR-0003): checked by server-suspend.sh without touching /run/server-suspend.skip
+        try:
+            atomic_write_text(ACTIVE_GUARD_FILE, f"{os.getpid()}\n{job_id}\n", mode=0o644)
+        except OSError:
+            pass
+
+        write_job(
+            "running",
+            "moving",
+            started_at=started_at,
+            target_name=name,
+            category=category,
+        )
+
+        cmd = [
+            PYTHON,
+            str(extract_script),
+            "--config",
+            str(map_file),
+            "--env-file",
+            str(ENV_FILE),
+            "--sync-script",
+            str(sync_script),
+            "--face-export-script",
+            str(face_script),
+            "--category",
+            category,
+            "--name",
+            name,
+            "--from",
+            start,
+            "--to",
+            end,
+            "--phones",
+            phones_arg,
+            "--apply",
+            "--json",
+        ]
+        if pad_minutes is not None:
+            cmd.extend(["--pad-minutes", str(pad_minutes)])
+
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=600, check=False)
+        parsed = _parse_last_json(proc.stdout)
+        if proc.returncode != 0 or not parsed or not parsed.get("ok"):
+            err = (proc.stderr or proc.stdout or f"Extraction failed (exit {proc.returncode})").strip()[:400]
+            write_job("error", "failed", started_at=started_at, completed_at=_now_iso(), error=err)
+            return 1, {"ok": False, "job_id": job_id, "error": err}
+
+        # Keep status.json fresh for Card A immediately after extraction creates/links the new album
+        sync_summary = parsed.get("sync")
+        if isinstance(sync_summary, dict) and sync_summary.get("last_run"):
+            try:
+                merge_status_file(STATUS_FILE, sync_summary)
+            except OSError:
+                pass
+
+        write_job(
+            "done",
+            "complete",
+            started_at=started_at,
+            completed_at=_now_iso(),
+            result=parsed,
+        )
+        return 0, {"ok": True, "job_id": job_id, "result": parsed}
+    except subprocess.TimeoutExpired:
+        err = "Album extraction timed out after 600 seconds."
+        write_job("error", "failed", started_at=started_at, completed_at=_now_iso(), error=err)
+        return 1, {"ok": False, "job_id": job_id, "error": err}
+    finally:
+        try:
+            ACTIVE_GUARD_FILE.unlink(missing_ok=True)
+        except OSError:
+            pass
+        _release_lock(lock_fh)
+
+
+def main(argv: List[str]) -> int:
+    if len(argv) < 2:
+        print(json.dumps({"ok": False, "error": "usage: homelab-photo-albums {sync|schedule|extract-apply} ..."}))
+        return 2
+
+    sub = argv[1].strip().lower()
+    if sub == "sync" and len(argv) == 2:
+        code, payload = cmd_sync()
+    elif sub == "schedule" and len(argv) == 4:
+        code, payload = cmd_schedule(argv[2], argv[3])
+    elif sub == "extract-apply" and len(argv) == 3:
+        code, payload = cmd_extract_apply(argv[2])
+    else:
+        code = 2
+        payload = {
+            "ok": False,
+            "error": "usage: homelab-photo-albums {sync | schedule <enable|disable> <15|30|60|360> | extract-apply <uuid>}",
+        }
+
+    print(json.dumps(payload, ensure_ascii=False))
+    return code
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))

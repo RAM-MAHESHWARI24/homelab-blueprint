@@ -24,7 +24,7 @@ import { fetchReleaseProfiles, setupReleaseProfiles } from "./widgets/releasePro
 import { fetchLibraryInsights, setupLibraryInsights } from "./widgets/libraryInsights.js";
 import { fetchRequestsCleanup, setupRequestsCleanup } from "./widgets/requestsCleanup.js";
 import { fetchBackupStatus, setBackupVisibilityCallback, setupBackupSync } from "./widgets/backupSync.js";
-import { fetchPhotosOverview, setupPhotosHub } from "./widgets/photosHub.js";
+import { fetchPhotoAlbumsStatus, fetchPhotosOverview, setupPhotosHub } from "./widgets/photosHub.js";
 import { fetchTvUpdaterStatus, setTvVisibilityCallback, setupTvUpdater } from "./widgets/tvUpdater.js";
 import { fetchVitals } from "./widgets/systemVitals.js";
 import { fetchStorageOverview, setupStorageHub } from "./widgets/storageHub.js";
@@ -150,6 +150,7 @@ async function pollMediumTelemetry() {
     fetchSleepStatus(),
     fetchBackupStatus(),
     fetchPhotosOverview(),
+    fetchPhotoAlbumsStatus(),
     fetchStorageOverview(),
     fetchTvUpdaterStatus(),
     fetchCronTasks(),

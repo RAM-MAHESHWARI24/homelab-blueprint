@@ -200,6 +200,289 @@ class TestPhotosHub(unittest.TestCase):
                 self.assertEqual(act.status_code, 200)
                 self.assertTrue(act.get_json()["ok"])
 
+    def _sample_album_map(self, root: Path) -> Path:
+        map_path = root / "album_folder_map.json"
+        map_path.write_text(
+            json.dumps({
+                "owner_id": "00000000-0000-0000-0000-000000000001",
+                "api_base_url": "http://127.0.0.1:2283",
+                "timezone_offset": "+00:00",
+                "albums": [
+                    {
+                        "album_id": "00000000-0000-0000-0000-000000000101",
+                        "album_name": "Trips / Summer 2025",
+                        "folder_prefix": "/mnt/photos/Trips/Summer 2025/",
+                        "spaces": ["Family Memories > Trips", "All Photos > Trips"],
+                    },
+                    {
+                        "album_id": "00000000-0000-0000-0000-000000000102",
+                        "album_name": "Events / Birthday",
+                        "folder_prefix": "/mnt/photos/Events/Birthday/",
+                        "spaces": ["Family Memories > Events"],
+                    },
+                ],
+                "watch_roots": [
+                    {"root_path": "/mnt/photos/Trips/", "name_prefix": "Trips / ", "spaces": []},
+                ],
+                "extractor": {
+                    "phone_folders": {
+                        "alice": {"label": "Alice Phone", "path": "/mnt/photos/Phones/Alice/"},
+                        "bob": {"label": "Bob Phone", "path": "/mnt/photos/Phones/Bob/"},
+                    },
+                    "categories": {
+                        "trips": {
+                            "aliases": ["trip"],
+                            "root": "/mnt/photos/Trips",
+                            "library_ids": ["00000000-0000-0000-0000-000000000401"],
+                            "album_prefix": "Trips / ",
+                            "spaces": "Family Memories > Trips, All Photos > Trips",
+                        },
+                        "events": {
+                            "aliases": ["event"],
+                            "root": "/mnt/photos/Events",
+                            "library_ids": ["00000000-0000-0000-0000-000000000401"],
+                            "album_prefix": "Events / ",
+                            "spaces": "Family Memories > Events",
+                        },
+                    },
+                },
+            }),
+            encoding="utf-8",
+        )
+        return map_path
+
+    def test_photo_albums_status_hides_when_unconfigured_and_renders_when_present(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            missing_map = str(root / "missing.json")
+            missing_cron = str(root / "missing.cron")
+            with mock.patch.object(photos_hub, "PHOTO_ALBUM_MAP_FILE", missing_map), \
+                 mock.patch.object(photos_hub, "PHOTO_ALBUM_CRON_FILE", missing_cron):
+                r = self.client.get("/api/photos/albums/status", headers=self.headers)
+                self.assertEqual(r.status_code, 200)
+                body = r.get_json()
+                self.assertFalse(body["installed"])
+                self.assertEqual(body["status"], "not_configured")
+
+            map_path = self._sample_album_map(root)
+            status_path = root / "status.json"
+            status_path.write_text(
+                json.dumps({
+                    "status": "ok",
+                    "last_run": "2026-12-05T12:45:00+00:00",
+                    "albums_mapped": 2,
+                    "watch_roots_count": 1,
+                    "albums_created": 0,
+                    "albums_touched": 1,
+                    "assets_added": 4,
+                    "errors": 0,
+                    "missing_albums": [],
+                    "history": [
+                        {
+                            "timestamp": "2026-12-05T12:45:00+00:00",
+                            "status": "ok",
+                            "albums_created": 0,
+                            "assets_added": 4,
+                            "albums_touched": 1,
+                            "errors": 0,
+                        }
+                    ],
+                }),
+                encoding="utf-8",
+            )
+            cron_path = root / "immich-album-sync"
+            cron_path.write_text(
+                f"*/15 * * * * root /usr/bin/flock -n /tmp/l /usr/bin/python3 /opt/s/sync_folder_albums.py --config {map_path}\n",
+                encoding="utf-8",
+            )
+            fake_script = root / "extract_to_album.py"
+            fake_script.write_text("# stub\n", encoding="utf-8")
+            fake_helper = root / "homelab-photo-albums"
+            fake_helper.write_text("# stub\n", encoding="utf-8")
+
+            # Empty PHOTO_ALBUM_MAP_FILE still discovers --config from cron file
+            with mock.patch.object(photos_hub, "PHOTO_ALBUM_MAP_FILE", ""), \
+                 mock.patch.object(photos_hub, "PHOTO_ALBUM_STATUS_FILE", str(status_path)), \
+                 mock.patch.object(photos_hub, "PHOTO_ALBUM_CRON_FILE", str(cron_path)), \
+                 mock.patch.object(photos_hub, "PHOTO_ALBUM_LOCK_FILE", str(root / "lock")), \
+                 mock.patch.object(photos_hub, "PHOTO_ALBUM_HELPER", str(fake_helper)), \
+                 mock.patch.object(photos_hub, "PHOTO_EXTRACT_SCRIPT", str(fake_script)):
+                r2 = self.client.get("/api/photos/albums/status", headers=self.headers)
+                self.assertEqual(r2.status_code, 200)
+                data = r2.get_json()
+                self.assertTrue(data["installed"])
+                self.assertEqual(data["status"], "synced")
+                self.assertEqual(data["albums_mapped"], 2)
+                self.assertEqual(data["watch_roots_count"], 1)
+                self.assertTrue(data["schedule"]["enabled"])
+                self.assertEqual(data["schedule"]["interval_minutes"], 15)
+                self.assertEqual(data["space_filters"], ["Family Memories", "All Photos"])
+                self.assertTrue(data["extractor"]["available"])
+                self.assertEqual(len(data["extractor"]["categories"]), 2)
+                self.assertEqual(len(data["extractor"]["phones"]), 2)
+
+    def test_photo_albums_sync_and_schedule_validation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            map_path = self._sample_album_map(root)
+            fake_helper = root / "homelab-photo-albums"
+            fake_helper.write_text("# stub\n", encoding="utf-8")
+            cron_path = root / "immich-album-sync"
+
+            with mock.patch.object(photos_hub, "PHOTO_ALBUM_MAP_FILE", str(map_path)), \
+                 mock.patch.object(photos_hub, "PHOTO_ALBUM_HELPER", str(fake_helper)), \
+                 mock.patch.object(photos_hub, "PHOTO_ALBUM_CRON_FILE", str(cron_path)), \
+                 mock.patch.object(photos_hub, "PHOTO_ALBUM_LOCK_FILE", str(root / "lock")):
+                # Schedule rejects arbitrary cron strings, bad intervals, and non-boolean enabled
+                for bad_payload in (
+                    {"enabled": True, "interval_minutes": "*/5 * * * *"},
+                    {"enabled": True, "interval_minutes": 7},
+                    {"enabled": True, "interval_minutes": True},
+                    {"enabled": "yes", "interval_minutes": 15},
+                ):
+                    r_bad = self.client.post("/api/photos/albums/schedule", headers=self.headers, json=bad_payload)
+                    self.assertEqual(r_bad.status_code, 400, f"Expected 400 for {bad_payload}")
+
+                # Valid schedule invokes helper with allowlisted args
+                with mock.patch.object(photos_hub.subprocess, "run") as m_run:
+                    m_run.return_value = mock.Mock(returncode=0, stdout=json.dumps({"ok": True}), stderr="")
+                    r_ok = self.client.post(
+                        "/api/photos/albums/schedule",
+                        headers=self.headers,
+                        json={"enabled": True, "interval_minutes": 30},
+                    )
+                    self.assertEqual(r_ok.status_code, 200)
+                    called = m_run.call_args[0][0]
+                    self.assertEqual(called, ["sudo", str(fake_helper), "schedule", "enable", "30"])
+
+                # Sync returns 409 when lock is held
+                with mock.patch.object(photos_hub, "_is_album_lock_held", return_value=True):
+                    r_busy = self.client.post("/api/photos/albums/sync", headers=self.headers)
+                    self.assertEqual(r_busy.status_code, 409)
+
+                # Sync runs helper and returns summary
+                with mock.patch.object(photos_hub, "_is_album_lock_held", return_value=False), \
+                     mock.patch.object(photos_hub.subprocess, "run") as m_sync:
+                    m_sync.return_value = mock.Mock(
+                        returncode=0,
+                        stdout=json.dumps({"ok": True, "summary": {"albums_created": 1, "assets_added": 12}}),
+                        stderr="",
+                    )
+                    r_sync = self.client.post("/api/photos/albums/sync", headers=self.headers)
+                    self.assertEqual(r_sync.status_code, 200)
+                    self.assertTrue(r_sync.get_json()["ok"])
+                    self.assertIn("1 new album", r_sync.get_json()["message"])
+
+    def test_photo_albums_extract_preview_validation_and_apply_jobs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            map_path = self._sample_album_map(root)
+            fake_script = root / "extract_to_album.py"
+            fake_script.write_text("# stub\n", encoding="utf-8")
+            fake_helper = root / "homelab-photo-albums"
+            fake_helper.write_text("# stub\n", encoding="utf-8")
+            jobs_dir = root / "jobs"
+
+            with mock.patch.object(photos_hub, "PHOTO_ALBUM_MAP_FILE", str(map_path)), \
+                 mock.patch.object(photos_hub, "PHOTO_EXTRACT_SCRIPT", str(fake_script)), \
+                 mock.patch.object(photos_hub, "PHOTO_ALBUM_HELPER", str(fake_helper)), \
+                 mock.patch.object(photos_hub, "PHOTO_ALBUM_JOBS_DIR", str(jobs_dir)), \
+                 mock.patch.object(photos_hub, "PHOTO_ALBUM_LOCK_FILE", str(root / "lock")):
+                # Invalid inputs must be rejected with 400
+                bad_cases = [
+                    {"category": "trips", "name": "../escape", "from": "2025-07-01", "to": "2025-07-02"},
+                    {"category": "trips", "name": "a/b", "from": "2025-07-01", "to": "2025-07-02"},
+                    {"category": "trips", "name": ".hidden", "from": "2025-07-01", "to": "2025-07-02"},
+                    {"category": "trips", "name": "   ", "from": "2025-07-01", "to": "2025-07-02"},
+                    {"category": "unknown_cat", "name": "Goa", "from": "2025-07-01", "to": "2025-07-02"},
+                    {"category": "trips", "name": "Goa", "from": "2025-07-05", "to": "2025-07-01"},
+                    {"category": "trips", "name": "Goa", "from": "2025-07-01", "to": "2025-07-02", "phones": ["ghost"]},
+                    {"category": "trips", "name": "Goa", "from": "2025-07-01", "to": "2025-07-02", "pad_minutes": -1},
+                ]
+                for payload in bad_cases:
+                    resp = self.client.post("/api/photos/albums/extract/preview", headers=self.headers, json=payload)
+                    self.assertEqual(resp.status_code, 400, f"Expected 400 for {payload}")
+
+                # Valid preview invokes extract_to_album.py read-only (no --apply)
+                preview_stub = {
+                    "ok": True,
+                    "applied": False,
+                    "preview": {
+                        "total_matched": 5,
+                        "photos_count": 4,
+                        "videos_count": 1,
+                        "target_album": "Trips / Goa 2025",
+                        "target_folder": "/mnt/photos/Trips/Goa 2025/",
+                        "formats": {"jpg": 4, "mp4": 1},
+                        "by_phone": {"Alice Phone": {"IMAGE": 4, "VIDEO": 1}},
+                        "named_face_assets": 2,
+                        "xmp_sidecars_on_disk": 1,
+                        "nearest_before": [],
+                        "nearest_after": [],
+                    },
+                }
+                with mock.patch.object(photos_hub.subprocess, "run") as m_prev:
+                    m_prev.return_value = mock.Mock(returncode=0, stdout=json.dumps(preview_stub), stderr="")
+                    r_prev = self.client.post(
+                        "/api/photos/albums/extract/preview",
+                        headers=self.headers,
+                        json={
+                            "category": "trips",
+                            "name": "Goa 2025",
+                            "from": "2025-07-01 09:00",
+                            "to": "2025-07-03 20:00",
+                            "phones": ["alice"],
+                        },
+                    )
+                    self.assertEqual(r_prev.status_code, 200)
+                    self.assertEqual(r_prev.get_json()["preview"]["total_matched"], 5)
+                    cmd = m_prev.call_args[0][0]
+                    self.assertNotIn("--apply", cmd)
+                    self.assertIn("--json", cmd)
+
+                # Apply returns 409 when lock is held
+                valid_apply = {
+                    "category": "trips",
+                    "name": "Goa 2025",
+                    "from": "2025-07-01",
+                    "to": "2025-07-03",
+                    "phones": ["alice"],
+                }
+                with mock.patch.object(photos_hub, "_is_album_lock_held", return_value=True):
+                    r_busy = self.client.post("/api/photos/albums/extract/apply", headers=self.headers, json=valid_apply)
+                    self.assertEqual(r_busy.status_code, 409)
+
+                # Valid apply returns 202, spawns helper, and job endpoint serves status
+                with mock.patch.object(photos_hub, "_is_album_lock_held", return_value=False), \
+                     mock.patch.object(photos_hub.subprocess, "Popen") as m_popen:
+                    r_apply = self.client.post("/api/photos/albums/extract/apply", headers=self.headers, json=valid_apply)
+                    self.assertEqual(r_apply.status_code, 202)
+                    apply_body = r_apply.get_json()
+                    self.assertTrue(apply_body["ok"])
+                    job_id = apply_body["job_id"]
+                    self.assertRegex(job_id, r"^[0-9a-f-]{36}$")
+                    self.assertEqual(
+                        m_popen.call_args[0][0],
+                        ["sudo", str(fake_helper), "extract-apply", job_id],
+                    )
+
+                    r_job = self.client.get(f"/api/photos/albums/jobs/{job_id}", headers=self.headers)
+                    self.assertEqual(r_job.status_code, 200)
+                    self.assertEqual(r_job.get_json()["status"], "queued")
+
+                # Invalid job_id format rejected with 400 (blocks path traversal)
+                self.assertEqual(
+                    self.client.get("/api/photos/albums/jobs/not-a-uuid", headers=self.headers).status_code,
+                    400,
+                )
+                self.assertEqual(
+                    self.client.get(
+                        "/api/photos/albums/jobs/00000000-0000-0000-0000-000000000099",
+                        headers=self.headers,
+                    ).status_code,
+                    404,
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

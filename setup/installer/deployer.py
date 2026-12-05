@@ -549,6 +549,10 @@ class Deployment:
             extra.append(str(path))
         extra.extend(self._pins_override_for(module_dir.name))
         self._compose("photos", module_dir, self.etc_dir / "noodle-gallery.env", extra)
+        if not self.dry_run and self.linux:
+            album_helper = self.root / "system" / "helpers" / "homelab-photo-albums"
+            if album_helper.exists():
+                install_helper_script(album_helper, self.manifest)
 
     def module_ml_schedule(self) -> None:
         """Optional: start/stop the Immich ML container on a schedule (noodle-gallery-tools script)."""

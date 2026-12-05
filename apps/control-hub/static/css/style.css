@@ -2742,6 +2742,254 @@ td.ledger-cell-group {
   overflow-wrap: anywhere;
 }
 
+/* Folder-to-Album Auto-Sync & Guided Create Album Wizard */
+.photos-albums-grid {
+  border-top: var(--rule-hair) solid var(--color-rule-1);
+}
+
+.albums-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-xs);
+}
+
+.albums-kpi-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--space-xs) var(--space-sm);
+}
+
+.albums-schedule-form select.form-input {
+  min-height: 44px;
+}
+
+.albums-activity-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2xs);
+}
+
+.albums-activity-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.albums-catalog-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  margin: var(--space-xs) 0;
+}
+
+.albums-space-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2xs);
+}
+
+.albums-space-filters .pill-btn {
+  min-height: 44px;
+  min-width: 44px;
+}
+
+.albums-catalog-table-wrap {
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.album-space-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.album-space-chip {
+  font-size: 0.72rem;
+}
+
+.album-extract-form,
+.album-extract-step2,
+.album-extract-progress {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+
+.album-fieldset {
+  border: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+
+.album-fieldset legend {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin-bottom: var(--space-3xs);
+}
+
+.album-cat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: var(--space-xs);
+}
+
+.album-cat-card {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-xs);
+  min-height: 44px;
+  padding: var(--space-xs) var(--space-sm);
+  border: var(--rule-hair) solid var(--color-rule-2);
+  border-radius: var(--radius-md);
+  background: var(--color-paper-3);
+  cursor: pointer;
+}
+
+.album-cat-card:has(input:checked) {
+  border-color: var(--color-accent);
+  background: var(--color-paper-2);
+}
+
+.album-cat-card:focus-within {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.album-cat-card input[type="radio"] {
+  margin-top: 3px;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}
+
+.album-cat-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.album-cat-title {
+  font-size: 0.88rem;
+  color: var(--text-primary);
+}
+
+.album-cat-spaces {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.album-name-error {
+  color: var(--color-danger);
+  font-weight: 500;
+}
+
+.album-path-preview {
+  font-size: 0.76rem;
+  overflow-wrap: anywhere;
+}
+
+.album-mode-toggle {
+  max-width: 320px;
+}
+
+.album-mode-toggle .theme-opt-btn {
+  min-height: 44px;
+}
+
+.album-time-grid {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+
+.album-time-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: var(--space-xs);
+}
+
+.album-pad-field {
+  max-width: 220px;
+}
+
+.album-phones-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+}
+
+.album-phone-chip {
+  min-height: 44px;
+}
+
+.album-wizard-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  align-items: center;
+}
+
+.album-preview-headline {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2xs);
+  padding: var(--space-sm);
+}
+
+.album-preview-title {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  align-items: baseline;
+  font-size: 0.96rem;
+}
+
+.album-preview-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.album-boundary-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+
+.album-boundary-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: var(--space-2xs);
+  font-size: 0.82rem;
+}
+
+.album-boundary-list {
+  margin: 0;
+  padding-left: var(--space-md);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.album-boundary-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2xs);
+}
+
 .restore-test {
   display: flex;
   flex-wrap: wrap;

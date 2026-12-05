@@ -69,14 +69,17 @@ if [ "$IS_OVERRIDE_RUN" = false ] && [ -f "$OVERRIDE_FILE" ] && command -v jq >/
 fi
 
 # 3. Dynamic Safety Guards (ADR-0003): defer suspend while critical work is active
-# 3a. Active cloud backup, media settings backup, restore test, or database dump
-if pgrep -f "immich_backup_gdrive.sh" >/dev/null 2>&1 \
+# 3a. Active cloud backup, media settings backup, restore test, photo album move, or database dump
+if [ -e "/run/homelab-photo-albums.active" ] \
+    || pgrep -f "immich_backup_gdrive.sh" >/dev/null 2>&1 \
     || pgrep -f "media_config_backup.py" >/dev/null 2>&1 \
     || pgrep -f "photo_restore_test" >/dev/null 2>&1 \
+    || pgrep -f "extract_to_album.py" >/dev/null 2>&1 \
+    || pgrep -f "homelab-photo-albums" >/dev/null 2>&1 \
     || pgrep -f "rclone sync" >/dev/null 2>&1 \
     || pgrep -f "rclone copy" >/dev/null 2>&1 \
     || pgrep -f "pg_dumpall" >/dev/null 2>&1; then
-    echo "[$(ts)] [DEFER] Cloud backup, restore test, or database dump is currently in progress. Skipping suspend." >> "$LOG_FILE"
+    echo "[$(ts)] [DEFER] Cloud backup, restore test, photo album move, or database dump is currently in progress. Skipping suspend." >> "$LOG_FILE"
     exit 0
 fi
 

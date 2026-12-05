@@ -299,6 +299,7 @@ def sync_all_blueprint_envs(base_dir: str, config: Dict[str, Any], env_dir: Opti
                 "GDRIVE_REMOTE": config.get("gdrive_remote", ""),
                 "IMMICH_DB_USER": config.get("postgres_user", "postgres"),
                 "IMMICH_DB_NAME": config.get("postgres_db", "immich"),
+                "PHOTO_EXTRACT_SCRIPT": str(root_path / "apps" / "immich-face-xmp-exporter" / "extract_to_album.py"),
                 "TZ": tz,
                 # Set only when the TV module is part of this install; empty hides the TV card.
                 # "Back up now" for the media apps' settings; empty hides the button.

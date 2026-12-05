@@ -609,6 +609,168 @@ class TestControlHubUiAccessibility(unittest.TestCase):
         cls.app.view_functions["photos_hub.get_photos_overview"] = mock_photos_overview
         cls.app.view_functions["backup_sync.get_library_stats"] = mock_library_stats
 
+        def mock_photo_albums_status():
+            from flask import jsonify
+            return jsonify({
+                "installed": True,
+                "status": "synced",
+                "syncing": False,
+                "helper_available": True,
+                "gallery_port": 2283,
+                "tz_abbr": "UTC",
+                "timezone_offset": "+00:00",
+                "last_run": "2026-12-05T12:45:00+00:00",
+                "albums_mapped": 2,
+                "watch_roots_count": 2,
+                "albums_created": 0,
+                "albums_touched": 1,
+                "assets_added": 5,
+                "errors": 0,
+                "missing_albums": [],
+                "discovered": [],
+                "synced": [],
+                "history": [
+                    {
+                        "timestamp": "2026-12-05T12:45:00+00:00",
+                        "status": "ok",
+                        "albums_created": 1,
+                        "assets_added": 18,
+                        "albums_touched": 1,
+                        "errors": 0,
+                    },
+                ],
+                "schedule": {
+                    "exists": True,
+                    "enabled": True,
+                    "interval_minutes": 15,
+                    "label": "Every 15 min",
+                    "cron_expr": "*/15 * * * *",
+                    "editable": True,
+                },
+                "catalog": [
+                    {
+                        "album_id": "00000000-0000-0000-0000-000000000101",
+                        "album_name": "Trips / Mountain Retreat 2025",
+                        "folder_prefix": "/mnt/photos/Trips/Mountain Retreat 2025/",
+                        "spaces": ["Family Memories > Trips", "All Photos > Trips"],
+                    },
+                    {
+                        "album_id": "00000000-0000-0000-0000-000000000102",
+                        "album_name": "Events / Winter Festival",
+                        "folder_prefix": "/mnt/photos/Events/Winter Festival/",
+                        "spaces": ["All Photos > Events"],
+                    },
+                ],
+                "space_filters": ["Family Memories", "All Photos"],
+                "extractor": {
+                    "available": True,
+                    "timezone_offset": "+00:00",
+                    "tz_abbr": "UTC",
+                    "categories": [
+                        {
+                            "key": "trips",
+                            "label": "Trips",
+                            "root": "/mnt/photos/Trips",
+                            "album_prefix": "Trips / ",
+                            "spaces": "Family Memories > Trips, All Photos > Trips",
+                        },
+                        {
+                            "key": "events",
+                            "label": "Events",
+                            "root": "/mnt/photos/Events",
+                            "album_prefix": "Events / ",
+                            "spaces": "Family Memories > Events",
+                        },
+                    ],
+                    "phones": [
+                        {"key": "alice", "label": "Alice Phone", "path": "/mnt/photos/Phones/Alice/"},
+                        {"key": "bob", "label": "Bob Phone", "path": "/mnt/photos/Phones/Bob/"},
+                    ],
+                },
+            })
+
+        def mock_photo_albums_sync():
+            from flask import jsonify
+            return jsonify({
+                "ok": True,
+                "message": "Synced 0 new album(s) and 3 asset(s).",
+                "summary": {"albums_created": 0, "assets_added": 3},
+            })
+
+        def mock_photo_albums_preview():
+            from flask import jsonify, request
+            body = request.get_json(silent=True) or {}
+            name = str(body.get("name") or "Demo")
+            if name.lower() == "empty window":
+                return jsonify({
+                    "ok": True,
+                    "preview": {
+                        "total_matched": 0,
+                        "photos_count": 0,
+                        "videos_count": 0,
+                        "target_album": f"Trips / {name}",
+                        "target_folder": f"/mnt/photos/Trips/{name}/",
+                        "formats": {},
+                        "by_phone": {},
+                        "named_face_assets": 0,
+                        "xmp_sidecars_on_disk": 0,
+                        "nearest_before": [],
+                        "nearest_after": [],
+                    },
+                })
+            return jsonify({
+                "ok": True,
+                "preview": {
+                    "total_matched": 14,
+                    "photos_count": 12,
+                    "videos_count": 2,
+                    "target_album": f"Trips / {name}",
+                    "target_folder": f"/mnt/photos/Trips/{name}/",
+                    "formats": {"jpg": 12, "mp4": 2},
+                    "by_phone": {
+                        "Alice Phone": {"IMAGE": 8, "VIDEO": 1},
+                        "Bob Phone": {"IMAGE": 4, "VIDEO": 1},
+                    },
+                    "named_face_assets": 5,
+                    "xmp_sidecars_on_disk": 3,
+                    "first_item": {"file_name": "20250701_091500.jpg", "timestamp": "2025-07-01 09:15:00", "phone": "Alice Phone"},
+                    "last_item": {"file_name": "20250703_184000.mp4", "timestamp": "2025-07-03 18:40:00", "phone": "Bob Phone"},
+                    "nearest_before": [{"file_name": "20250630_211000.jpg", "timestamp": "2025-06-30 21:10:00", "phone": "Alice Phone", "type": "IMAGE"}],
+                    "nearest_after": [{"file_name": "20250704_080500.jpg", "timestamp": "2025-07-04 08:05:00", "phone": "Bob Phone", "type": "IMAGE"}],
+                },
+            })
+
+        def mock_photo_albums_apply():
+            from flask import jsonify
+            return jsonify({
+                "ok": True,
+                "job_id": "11111111-2222-3333-4444-555555555555",
+                "status": "queued",
+                "message": "Started creating album.",
+            }), 202
+
+        def mock_photo_albums_job(job_id):
+            from flask import jsonify
+            return jsonify({
+                "ok": True,
+                "job_id": job_id,
+                "status": "done",
+                "phase": "complete",
+                "target_name": "Coast 2025",
+                "result": {
+                    "ok": True,
+                    "moved_media": 14,
+                    "moved_xmp": 5,
+                    "preview": {"target_album": "Trips / Coast 2025"},
+                },
+            })
+
+        cls.app.view_functions["photos_hub.get_photo_albums_status"] = mock_photo_albums_status
+        cls.app.view_functions["photos_hub.trigger_photo_albums_sync"] = mock_photo_albums_sync
+        cls.app.view_functions["photos_hub.preview_photo_album_extract"] = mock_photo_albums_preview
+        cls.app.view_functions["photos_hub.apply_photo_album_extract"] = mock_photo_albums_apply
+        cls.app.view_functions["photos_hub.get_photo_album_job"] = mock_photo_albums_job
+
         # Patch telemetry helper so /api/backup/status also shows realistic populated library numbers.
         from widgets import backup_sync as _bs_mod
         cls._orig_fetch_lib = _bs_mod.fetch_immich_library_telemetry
@@ -1853,6 +2015,68 @@ class TestControlHubUiAccessibility(unittest.TestCase):
                 self.assertEqual(page_errors, [])
             finally:
                 context.close()
+
+    def test_photo_albums_sync_and_wizard_accessible(self) -> None:
+        for width, height in ((1366, 900), (360, 800)):
+            for theme in ("dark", "light"):
+                context, page, _, page_errors, ext_reqs = self._new_authenticated_page(width, height, "#/overview")
+                try:
+                    if theme == "light":
+                        page.click("#btn-header-menu")
+                        page.click('[data-theme-choice="light"]')
+                        page.keyboard.press("Escape")
+
+                    # Overview quick-action shortcut appears and jumps to Create Album wizard
+                    page.wait_for_selector("#btn-overview-create-album", state="visible", timeout=5000)
+                    page.click("#btn-overview-create-album")
+                    page.wait_for_selector("#photos-albums-section", state="visible", timeout=5000)
+                    page.wait_for_selector("#photos-album-extract-box", state="visible", timeout=5000)
+
+                    # Card A: KPIs, catalog drawer search & space filter pills
+                    self.assertEqual(page.inner_text("#albums-kpi-mapped").strip(), "2")
+                    page.click("#albums-catalog-details summary")
+                    page.wait_for_selector("#albums-catalog-search", state="visible", timeout=5000)
+                    page.fill("#albums-catalog-search", "Mountain")
+                    self.assertIn("Mountain Retreat 2025", page.inner_text("#albums-catalog-tbody"))
+                    self.assertNotIn("Winter Festival", page.inner_text("#albums-catalog-tbody"))
+                    page.fill("#albums-catalog-search", "")
+
+                    # Card B: live path traversal rejection
+                    page.fill("#album-extract-name", "../bad")
+                    page.wait_for_selector("#album-extract-name-error", state="visible", timeout=3000)
+                    self.assertEqual(page.get_attribute("#album-extract-name", "aria-invalid"), "true")
+
+                    # Mode switch -> Anchor Filenames -> Empty preview disables confirm button
+                    page.click("#btn-extract-mode-filename")
+                    page.wait_for_selector("#album-extract-filename-fields", state="visible", timeout=3000)
+                    page.fill("#album-extract-name", "Empty Window")
+                    page.fill("#album-extract-from-file", "20250701_091500.jpg")
+                    page.fill("#album-extract-to-file", "20250703_184000.mp4")
+                    page.click("#btn-album-extract-preview")
+                    page.wait_for_selector("#album-extract-step2", state="visible", timeout=5000)
+                    self.assertTrue(page.locator("#btn-album-extract-confirm").is_disabled())
+
+                    # Back to Step 1 -> populated preview -> boundary check -> confirm -> completion
+                    page.click("#btn-album-extract-back")
+                    page.fill("#album-extract-name", "Coast 2025")
+                    page.click("#btn-album-extract-preview")
+                    page.wait_for_selector("#album-extract-step2", state="visible", timeout=5000)
+                    self.assertIn("14 files matched", page.inner_text("#album-preview-headline"))
+                    self.assertIn("20250630_211000.jpg", page.inner_text("#album-preview-boundaries"))
+                    self.assertFalse(page.locator("#btn-album-extract-confirm").is_disabled())
+                    self._assert_layout_and_touch_targets(page, width, f"albums-step2-{theme}@{width}")
+                    self._assert_axe_wcag_aa(page, f"albums-step2-{theme}@{width}x{height}")
+
+                    page.click("#btn-album-extract-confirm")
+                    page.wait_for_selector("#album-extract-progress", state="visible", timeout=5000)
+                    page.wait_for_selector("#album-extract-open-gallery", state="visible", timeout=8000)
+                    self.assertIn("Coast 2025", page.inner_text("#album-extract-job-msg"))
+                    self.assertIn("Coast 2025", page.inner_text("#album-extract-live-status"))
+                    self._assert_axe_wcag_aa(page, f"albums-done-{theme}@{width}x{height}")
+                    self.assertEqual(ext_reqs, [])
+                    self.assertEqual(page_errors, [])
+                finally:
+                    context.close()
 
 
 if __name__ == "__main__":

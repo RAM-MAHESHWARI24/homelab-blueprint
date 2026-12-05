@@ -35,7 +35,7 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="css/style.css?v=48" />
+  <link rel="stylesheet" href="css/style.css?v=49" />
 </head>
 <body>
   <a href="#main-content" class="skip-link">Skip to main content</a>
@@ -289,6 +289,10 @@
               <span class="panel-subtitle" id="overview-apps-subtitle">Discovering installed apps&hellip;</span>
             </div>
             <div class="panel-actions">
+              <button type="button" id="btn-overview-create-album" class="btn-secondary owner-only-control" hidden>
+                <svg class="ui-icon" aria-hidden="true"><use href="/img/icons/ui-sprite.svg#icon-sparkles"></use></svg>
+                <span>Create Album</span>
+              </button>
               <a href="#/apps" class="btn-ghost">
                 <span>All Apps</span>
                 <svg class="ui-icon" aria-hidden="true"><use href="/img/icons/ui-sprite.svg#icon-chevron-right"></use></svg>
@@ -888,6 +892,221 @@
                   <tr><td colspan="3" class="text-muted">Scanning configured photo folders&hellip;</td></tr>
                 </tbody>
               </table>
+            </div>
+          </div>
+
+          <!-- Subpanels D & E: Folder-to-Album Auto-Sync & Guided Create Album Wizard -->
+          <div class="panels photos-subgrid photos-albums-grid" id="photos-albums-section" hidden>
+            <!-- Card A: Folder-to-Album Auto-Sync -->
+            <div class="panel photos-subpanel" id="photos-album-sync-box">
+              <div class="photos-subpanel-head">
+                <h3>Folder-to-Album Auto-Sync</h3>
+                <div class="panel-actions">
+                  <span class="badge badge-neutral" id="photos-albums-badge">Checking</span>
+                  <button type="button" class="btn-primary" id="btn-albums-sync-now" disabled>
+                    <span class="btn-spinner" id="albums-sync-spinner" style="display: none;" aria-hidden="true"></span>
+                    <span id="albums-sync-btn-label">Sync Now</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="albums-kpi-strip" aria-label="Album auto-sync metrics">
+                <div class="well albums-kpi-cell">
+                  <span class="lib-stat-label">Mapped Albums</span>
+                  <strong class="font-mono" id="albums-kpi-mapped">--</strong>
+                </div>
+                <div class="well albums-kpi-cell">
+                  <span class="lib-stat-label">Watch Roots</span>
+                  <strong class="font-mono" id="albums-kpi-roots">--</strong>
+                </div>
+                <div class="well albums-kpi-cell">
+                  <span class="lib-stat-label">Last Sync</span>
+                  <strong class="font-mono" id="albums-kpi-last-run">Never</strong>
+                </div>
+                <div class="well albums-kpi-cell">
+                  <span class="lib-stat-label">Schedule</span>
+                  <strong class="font-mono" id="albums-kpi-schedule">Not scheduled</strong>
+                </div>
+              </div>
+
+              <p class="inline-callout is-warning" id="albums-warning-callout" hidden></p>
+
+              <form class="ml-schedule-form albums-schedule-form" id="albums-schedule-form">
+                <label class="ml-time-field" for="albums-schedule-interval">
+                  <span>Sync interval</span>
+                  <select id="albums-schedule-interval" class="form-input">
+                    <option value="15">Every 15 min</option>
+                    <option value="30">Every 30 min</option>
+                    <option value="60">Hourly</option>
+                    <option value="360">Every 6 hours</option>
+                  </select>
+                </label>
+                <label class="ml-enable-label" for="albums-schedule-enabled">
+                  <input type="checkbox" id="albums-schedule-enabled" checked />
+                  <span>Auto-sync enabled</span>
+                </label>
+                <button type="submit" class="btn-secondary" id="btn-albums-save-schedule">Save Schedule</button>
+              </form>
+
+              <div class="albums-activity-wrap" id="albums-activity-wrap" hidden>
+                <span class="lib-stat-label">Recent Sync Activity</span>
+                <ol class="trail albums-activity-list" id="albums-recent-history" aria-label="Recent album sync runs"></ol>
+              </div>
+
+              <details class="backup-history-wrap albums-catalog-details" id="albums-catalog-details">
+                <summary class="backup-history-summary">Mapped Album Catalog <span class="text-muted" id="albums-catalog-count"></span></summary>
+                <div class="albums-catalog-toolbar">
+                  <div class="search-input-wrap">
+                    <svg class="ui-icon search-icon" aria-hidden="true"><use href="/img/icons/ui-sprite.svg#icon-search"></use></svg>
+                    <label for="albums-catalog-search" class="sr-only">Search album or folder</label>
+                    <input type="search" id="albums-catalog-search" class="form-input search-input" placeholder="Search album or folder&hellip;" autocomplete="off" />
+                  </div>
+                  <div class="service-filter-group albums-space-filters" id="albums-space-filters" role="group" aria-label="Filter albums by shared space"></div>
+                </div>
+                <div class="table-wrap albums-catalog-table-wrap" tabindex="0" role="region" aria-label="Mapped album catalog">
+                  <table class="service-ledger">
+                    <thead>
+                      <tr>
+                        <th>Album Name</th>
+                        <th>Source Folder</th>
+                        <th>Shared Spaces</th>
+                      </tr>
+                    </thead>
+                    <tbody id="albums-catalog-tbody">
+                      <tr><td colspan="3" class="text-muted">Loading album catalog&hellip;</td></tr>
+                    </tbody>
+                  </table>
+                </div>
+              </details>
+            </div>
+
+            <!-- Card B: Create Album from Phone Cameras (Guided 2-Step Wizard) -->
+            <div class="panel photos-subpanel" id="photos-album-extract-box" hidden>
+              <div class="photos-subpanel-head">
+                <h3>Create Album from Phone Cameras</h3>
+                <div class="panel-actions">
+                  <span class="badge badge-neutral" id="album-extract-tz-badge">Local TZ</span>
+                  <span class="badge badge-info" id="album-extract-step-badge">Step 1 of 2</span>
+                </div>
+              </div>
+
+              <div id="album-extract-live-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+
+              <!-- Step 1: Configure Extraction -->
+              <form id="album-extract-form" class="album-extract-form" novalidate>
+                <fieldset class="album-fieldset">
+                  <legend>Parent Category</legend>
+                  <div class="album-cat-grid" id="album-extract-categories"></div>
+                </fieldset>
+
+                <div class="form-field">
+                  <label for="album-extract-name">Album / Folder Name</label>
+                  <input type="text" id="album-extract-name" class="form-input" placeholder="e.g. Summer Trip 2025" maxlength="120" autocomplete="off" required />
+                  <p class="status-note-text album-name-error" id="album-extract-name-error" role="alert" hidden></p>
+                  <p class="status-note-text font-mono album-path-preview" id="album-extract-path-preview" hidden></p>
+                </div>
+
+                <fieldset class="album-fieldset">
+                  <legend>Time Window <span class="text-muted font-mono" id="album-extract-tz-label"></span></legend>
+                  <div class="theme-segmented album-mode-toggle" role="group" aria-label="Time window selection mode">
+                    <button type="button" class="theme-opt-btn active" id="btn-extract-mode-datetime" data-extract-mode="datetime" aria-pressed="true">Date &amp; Time</button>
+                    <button type="button" class="theme-opt-btn" id="btn-extract-mode-filename" data-extract-mode="filename" aria-pressed="false">Anchor Filenames</button>
+                  </div>
+
+                  <div id="album-extract-datetime-fields" class="album-time-grid">
+                    <label class="ml-enable-label album-dateonly-wrap" for="album-extract-date-only">
+                      <input type="checkbox" id="album-extract-date-only" />
+                      <span>Whole days (date only)</span>
+                    </label>
+                    <div class="album-time-pair">
+                      <div class="form-field">
+                        <label for="album-extract-from-dt">Start</label>
+                        <input type="datetime-local" id="album-extract-from-dt" class="form-input font-mono" />
+                      </div>
+                      <div class="form-field">
+                        <label for="album-extract-to-dt">End</label>
+                        <input type="datetime-local" id="album-extract-to-dt" class="form-input font-mono" />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div id="album-extract-filename-fields" class="album-time-grid" hidden>
+                    <div class="album-time-pair">
+                      <div class="form-field">
+                        <label for="album-extract-from-file">Start filename</label>
+                        <input type="text" id="album-extract-from-file" class="form-input font-mono" placeholder="e.g. 20250701_101500.jpg" autocomplete="off" />
+                      </div>
+                      <div class="form-field">
+                        <label for="album-extract-to-file">End filename</label>
+                        <input type="text" id="album-extract-to-file" class="form-input font-mono" placeholder="e.g. 20250703_184500.jpg" autocomplete="off" />
+                      </div>
+                    </div>
+                    <div class="form-field album-pad-field">
+                      <label for="album-extract-pad-minutes">Boundary padding (&plusmn; minutes)</label>
+                      <input type="number" id="album-extract-pad-minutes" class="form-input font-mono" min="0" max="1440" value="2" />
+                    </div>
+                  </div>
+                </fieldset>
+
+                <fieldset class="album-fieldset">
+                  <legend>Source Phone Folders</legend>
+                  <div class="album-phones-grid" id="album-extract-phones"></div>
+                </fieldset>
+
+                <div class="album-wizard-actions">
+                  <button type="submit" class="btn-primary" id="btn-album-extract-preview">
+                    <span class="btn-spinner" id="album-preview-spinner" style="display: none;" aria-hidden="true"></span>
+                    <span id="album-preview-btn-label">Preview Matching Files</span>
+                  </button>
+                </div>
+              </form>
+
+              <!-- Step 2: Dry-Run Preview & Confirmation -->
+              <div id="album-extract-step2" class="album-extract-step2" hidden>
+                <div class="well album-preview-headline" id="album-preview-headline"></div>
+                <p class="status-note-text" id="album-preview-faces"></p>
+
+                <div class="table-wrap" id="album-preview-phones-wrap">
+                  <table class="service-ledger">
+                    <thead>
+                      <tr>
+                        <th>Phone</th>
+                        <th class="num-col">Photos</th>
+                        <th class="num-col">Videos</th>
+                      </tr>
+                    </thead>
+                    <tbody id="album-preview-phones-tbody"></tbody>
+                  </table>
+                </div>
+
+                <div class="album-boundary-box" id="album-preview-boundaries"></div>
+
+                <div class="album-wizard-actions">
+                  <button type="button" class="btn-secondary" id="btn-album-extract-back">Edit Time Window</button>
+                  <button type="button" class="btn-primary" id="btn-album-extract-confirm" disabled>Move Files &amp; Create Album</button>
+                </div>
+              </div>
+
+              <!-- Job Progress & Completion State -->
+              <div id="album-extract-progress" class="album-extract-progress" hidden>
+                <div class="pipeline-stepper" aria-label="Album creation progress">
+                  <div class="step-item" id="album-step-xmp"><div class="step-circle">1</div><span class="step-label">Face XMP</span></div>
+                  <div class="step-connector" id="album-conn-1"></div>
+                  <div class="step-item" id="album-step-move"><div class="step-circle">2</div><span class="step-label">Move Files</span></div>
+                  <div class="step-connector" id="album-conn-2"></div>
+                  <div class="step-item" id="album-step-scan"><div class="step-circle">3</div><span class="step-label">Scan Library</span></div>
+                  <div class="step-connector" id="album-conn-3"></div>
+                  <div class="step-item" id="album-step-sync"><div class="step-circle">4</div><span class="step-label">Link Album</span></div>
+                </div>
+                <p class="well status-note-text" id="album-extract-job-msg">Starting extraction job&hellip;</p>
+                <div class="album-wizard-actions">
+                  <a id="album-extract-open-gallery" href="#/backups" target="_blank" rel="noopener" class="btn-primary" hidden>
+                    <span>Open Photo Gallery</span>
+                    <svg class="ui-icon" aria-hidden="true"><use href="/img/icons/ui-sprite.svg#icon-external"></use></svg>
+                  </a>
+                  <button type="button" class="btn-secondary" id="btn-album-extract-reset" hidden>Create Another Album</button>
+                </div>
+              </div>
             </div>
           </div>
         </section>
@@ -2474,6 +2693,6 @@
   </div>
 
   <script src="/js/auth.js?v=6"></script>
-  <script type="module" src="/js/app.js?v=48"></script>
+  <script type="module" src="/js/app.js?v=49"></script>
 </body>
 </html>
