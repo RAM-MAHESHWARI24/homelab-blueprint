@@ -37,6 +37,30 @@
       "minimumCustomFormatScore": {
         "set": 4000
       }
+    },
+    "downloadclient": {
+      "disable_enabled": {
+        "implementation_suffix": "Blackhole",
+        "why": "The pipeline has no usenet indexers; a blackhole folder inside the media tree only collects junk."
+      }
+    },
+    "config/host": {
+      "authenticationRequired": {
+        "set": "enabled",
+        "when_method": [
+          "forms"
+        ],
+        "why": "Login on the local network too. Clears the 'Allowed Hosts is not configured' warning without a host list that breaks when the server's address changes."
+      }
+    },
+    "movie": {
+      "minimumAvailability": {
+        "from": [
+          "tba"
+        ],
+        "set": "released",
+        "why": "tba considers a film available before it is even announced, so it is searched far too early."
+      }
     }
   },
   "sonarr": {
@@ -64,6 +88,21 @@
       "minimumCustomFormatScore": {
         "set": 4000
       }
+    },
+    "downloadclient": {
+      "disable_enabled": {
+        "implementation_suffix": "Blackhole",
+        "why": "The pipeline has no usenet indexers; a blackhole folder inside the media tree only collects junk."
+      }
+    },
+    "config/host": {
+      "authenticationRequired": {
+        "set": "enabled",
+        "when_method": [
+          "forms"
+        ],
+        "why": "Login on the local network too. Clears the 'Allowed Hosts is not configured' warning without a host list that breaks when the server's address changes."
+      }
     }
   },
   "prowlarr": {
@@ -74,6 +113,15 @@
     "live_app_profile": {
       "name": "Live seeders",
       "minimumSeeders": 2
+    },
+    "config/host": {
+      "authenticationRequired": {
+        "set": "enabled",
+        "when_method": [
+          "forms"
+        ],
+        "why": "Login on the local network too. Clears the 'Allowed Hosts is not configured' warning without a host list that breaks when the server's address changes."
+      }
     }
   },
   "qbittorrent": {

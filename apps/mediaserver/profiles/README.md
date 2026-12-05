@@ -12,7 +12,8 @@ profiles/
 │                             # that `migrate` removes, vendored TRaSH files and upstream commit
 ├── languages.json            # second languages: app language name + title tokens
 ├── settings.json             # app settings the pack owns (subtitle whitelist, recycle bin,
-│                             # delay profile, Prowlarr, qBittorrent seeding/queue/trackers)
+│                             # delay profile, blackhole clients off, tba -> released, login
+│                             # required on the LAN, Prowlarr, qBittorrent seeding/queue/trackers)
 ├── custom_formats/*.json     # the pack's own formats; {LANG} and {LANG_RX} are filled in
 │                             # from languages.json when the pack is applied
 ├── trash/                    # TRaSH Guides formats, byte-for-byte (MIT, see trash/LICENSE)

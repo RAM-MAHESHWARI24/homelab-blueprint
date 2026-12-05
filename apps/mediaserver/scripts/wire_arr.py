@@ -913,6 +913,9 @@ class PackRunner:
                     payload = dict(cur, **want)
                     actions.append(Action(app, "Redownload Failed on (replacements search again)", diffs,
                                           run=lambda a=arr, p=payload: self._ok(*a.put("config/downloadclient", p)), required=False))
+        actions += self._plan_blackhole(app, arr, cfg.get("downloadclient"))
+        actions += self._plan_availability(app, arr, cfg.get("movie"))
+        actions += self._plan_login_required(app, arr, cfg.get("config/host"))
         delay = cfg.get("delayprofile")
         if delay:
             profiles = self._get_list(arr, "delayprofile") or []
@@ -925,6 +928,71 @@ class PackRunner:
                     actions.append(Action(app, "delay profile: grab a near-perfect release at once", diffs,
                                           run=lambda a=arr, p=payload: self._ok(*a.put(f"delayprofile/{p['id']}", p)), required=False))
         return actions
+
+    def _plan_blackhole(self, app: str, arr: "Arr", rule: Optional[Dict[str, Any]]) -> List[Action]:
+        """D11: switch off enabled blackhole download clients (kept, so it can be undone in the app)."""
+        if not rule:
+            return []
+        suffix = rule["disable_enabled"]["implementation_suffix"]
+        st, clients = arr.get("downloadclient")
+        actions = []
+        for c in (clients if st == 200 and isinstance(clients, list) else []):
+            if str(c.get("implementation") or "").endswith(suffix) and c.get("enable"):
+                payload = dict(c, enable=False)
+                # forceSave: the app would otherwise test the blackhole folder first and refuse a missing one.
+                actions.append(Action(app, f"disable download client {c.get('name')}",
+                                      [f"{c.get('implementation')}: enabled -> disabled ({rule['disable_enabled']['why']})"],
+                                      run=lambda a=arr, p=payload: self._ok(*a.put(f"downloadclient/{p['id']}?forceSave=true", p)),
+                                      required=False))
+        return actions
+
+    def _plan_availability(self, app: str, arr: "Arr", rule: Optional[Dict[str, Any]]) -> List[Action]:
+        """D12: Radarr films whose minimum availability is `tba` wait for the release instead."""
+        if not rule or app != "radarr":
+            return []
+        r = rule["minimumAvailability"]
+        movies = self._get_list(arr, "movie") or []
+        hits = [m for m in movies if str(m.get("minimumAvailability") or "").lower() in r["from"]]
+        if not hits:
+            return []
+        names = [f"{m.get('title')} ({m.get('year')})" if m.get("year") else str(m.get("title")) for m in hits]
+        return [Action(app, f"minimum availability {'/'.join(r['from'])} -> {r['set']} for {len(hits)} film(s)", names[:20],
+                       run=lambda a=arr, ids=[m["id"] for m in hits], v=r["set"]:
+                           self._ok(*a.put("movie/editor", {"movieIds": ids, "minimumAvailability": v})),
+                       required=False)]
+
+    def _login_state(self, arr: "Arr") -> Optional[Dict[str, Any]]:
+        st, cur = arr.get("config/host")
+        return cur if st == 200 and isinstance(cur, dict) and "authenticationRequired" in cur else None
+
+    def _plan_login_required(self, app: str, arr: "Arr", rule: Optional[Dict[str, Any]]) -> List[Action]:
+        """D13: require the app's login on the local network too, which clears the Allowed Hosts
+        warning. Only when a Forms login exists; otherwise findings() asks for one."""
+        if not rule:
+            return []
+        r = rule["authenticationRequired"]
+        cur = self._login_state(arr)
+        if cur is None or str(cur.get("authenticationRequired") or "").lower() == r["set"]:
+            return []
+        method = str(cur.get("authenticationMethod") or "").lower()
+        if method not in r["when_method"] or not str(cur.get("username") or "").strip():
+            return []
+        return [Action(app, "require the login on the local network too",
+                       [f"authentication required: {cur.get('authenticationRequired')} -> {r['set']} "
+                        "(clears the Allowed Hosts warning; API keys are unaffected)"],
+                       run=lambda a=arr, ap=app, v=r["set"]: self._set_login_required(ap, a, v), required=False)]
+
+    def _set_login_required(self, app: str, arr: "Arr", value: str) -> Tuple[bool, str]:
+        """Round-trips the app's own host settings, as its Settings page does. The answer holds the
+        stored password hash, so only the status and the validation messages are reported."""
+        cur = self._login_state(arr)
+        if cur is None:
+            return False, "could not read the host settings"
+        st, resp = arr.put("config/host", dict(cur, authenticationRequired=value))
+        if st in (200, 202):
+            return True, f"HTTP {st}"
+        msgs = [str(e.get("errorMessage"))[:120] for e in resp if isinstance(e, dict)] if isinstance(resp, list) else []
+        return False, f"HTTP {st}" + (f": {'; '.join(msgs)}" if msgs else "")
 
     def _set_recycle_bin(self, arr: "Arr", payload: Dict[str, Any]) -> Tuple[bool, str]:
         if self.data_dir:
@@ -948,7 +1016,7 @@ class PackRunner:
     def _plan_prowlarr(self) -> List[Action]:
         p = self.prowlarr
         cfg = self.pack["settings"]["prowlarr"]
-        actions = []
+        actions = self._plan_login_required("prowlarr", p, cfg.get("config/host"))
         changes = ensure_prowlarr_full_sync(p, dry_run=True)
         if changes and not changes[0].startswith("GET "):
             actions.append(Action("prowlarr", "app links: Full Sync", changes,
@@ -1022,8 +1090,8 @@ class PackRunner:
     # ----------------------------------------------------------- findings
     def findings(self) -> List[Dict[str, str]]:
         """Drift that `apply` does not fix: each needs one manual step, named in `hint`.
-        Old profiles and formats (`profiles migrate` removes them), blackhole download clients,
-        and profiles whose minimum score no release can reach."""
+        Old profiles and formats (`profiles migrate` removes them), profiles whose minimum score
+        no release can reach, and apps without a login (so `apply` cannot require it)."""
         legacy = self.pack["meta"]["legacy"]
         migrate = "Run `wire_arr.py profiles migrate` (it moves the titles to 1080p Compact first)."
         out: List[Dict[str, str]] = []
@@ -1052,12 +1120,22 @@ class PackRunner:
             for rp in (release_profiles if st == 200 and isinstance(release_profiles, list) else []):
                 if rp.get("name") in (legacy.get("release_profiles") or []):
                     add(app, "legacy_release_profile", f"Interim release profile {rp['name']} still exists", migrate)
-            st, clients = arr.get("downloadclient")
-            for c in (clients if st == 200 and isinstance(clients, list) else []):
-                if str(c.get("implementation") or "").endswith("Blackhole") and c.get("enable"):
-                    add(app, "blackhole", f"Download client {c.get('name')} ({c.get('implementation')}) is enabled",
-                        f"Remove it in {label} → Settings → Download Clients: the pipeline has no usenet "
-                        "indexers, and a blackhole folder inside the media tree only collects junk.")
+        login_apps = [(app, arr) for app, arr in self.arrs.items()]
+        if self.prowlarr is not None:
+            login_apps.append(("prowlarr", self.prowlarr))
+        for app, arr in login_apps:
+            rule = (self.pack["settings"].get(app) or {}).get("config/host")
+            cur = self._login_state(arr) if rule else None
+            if cur is None:
+                continue
+            method = str(cur.get("authenticationMethod") or "").lower()
+            if method in ("external", "oidc") or str(cur.get("authenticationRequired") or "").lower() == "enabled":
+                continue  # a reverse proxy or single sign-on handles it, or it is already required
+            if method not in rule["authenticationRequired"]["when_method"] or not str(cur.get("username") or "").strip():
+                label = app.capitalize()
+                add(app, "no_login", f"{label} has no login, so anyone on the network can open it",
+                    f"Set Authentication to Forms with a username and password in {label} → Settings → General, "
+                    "then Re-apply: the pack then requires it on the local network too.")
         return out
 
     # ------------------------------------------------------------ migrate

@@ -516,6 +516,14 @@ def legacy_profile(app, defs, pid, name, allowed):
             "language": {"id": -2, "name": "Original"}}
 
 
+HASH = "stored-password-hash-never-printed"
+
+
+def host_config(method="forms", required="disabledForLocalAddresses", username="admin"):
+    return {"id": 1, "authenticationMethod": method, "authenticationRequired": required, "username": username,
+            "password": HASH if username else "", "passwordConfirmation": "", "allowedHosts": "", "port": 7878}
+
+
 class FakeArr:
     """Enough of the Radarr/Sonarr v3 API for the pack: lists, schema-free POST/PUT/DELETE."""
 
@@ -539,15 +547,16 @@ class FakeArr:
             "delayprofile": [{"id": 1, "order": 2147483647, "bypassIfAboveCustomFormatScore": False, "minimumCustomFormatScore": 0}],
             "releaseprofile": [{"id": 1, "name": "Phase 0 bans (until profile pack)", "ignored": ["rifftrax", "Ozlem"]},
                                {"id": 2, "name": "My own bans", "ignored": ["cam"]}] if name == "radarr" else [],
-            "movie" if name == "radarr" else "series": [{"id": 11, "title": "Stranded", "qualityProfileId": 7},
-                                                        {"id": 12, "title": "Fine", "qualityProfileId": 9}],
+            "movie" if name == "radarr" else "series": [{"id": 11, "title": "Stranded", "qualityProfileId": 7, "minimumAvailability": "tba"},
+                                                        {"id": 12, "title": "Fine", "qualityProfileId": 9, "minimumAvailability": "released"}],
         }
         self.db["qualityprofile"][1]["formatItems"] = [{"format": 1, "name": "Hindi Audio", "score": 50000},
                                                       {"format": 3, "name": "My Own Format", "score": 25}]
         self.config = {"config/indexer": {"id": 1, "whitelistedHardcodedSubs": "", "allowHardcodedSubs": False},
                        "config/mediamanagement": {"id": 1, "recycleBin": "", "recycleBinCleanupDays": 7},
                        "config/downloadclient": {"id": 1, "enableCompletedDownloadHandling": True, "autoRedownloadFailed": True,
-                                                 "autoRedownloadFailedFromInteractiveSearch": False}}
+                                                 "autoRedownloadFailedFromInteractiveSearch": False},
+                       "config/host": host_config()}
         self.db["downloadclient"] = [{"id": 1, "name": "qBittorrent", "implementation": "QBittorrent", "enable": True},
                                      {"id": 2, "name": "Usenet Blackhole", "implementation": "UsenetBlackhole",
                                       "enable": name == "radarr"}]
@@ -569,6 +578,7 @@ class FakeArr:
 
     def put(self, path, data):
         self.calls.append(("PUT", path))
+        path = path.split("?", 1)[0]
         if path in self.config:
             self.config[path] = copy.deepcopy(data)
             return 202, data
@@ -581,7 +591,7 @@ class FakeArr:
             ids = data["movieIds" if coll == "movie" else "seriesIds"]
             for t in self.db[coll]:
                 if t["id"] in ids:
-                    t["qualityProfileId"] = data["qualityProfileId"]
+                    t.update({k: v for k, v in data.items() if k in ("qualityProfileId", "minimumAvailability")})
             return 202, data
         coll, oid = path.rsplit("/", 1)
         items = self.db[coll]
@@ -606,7 +616,7 @@ class FakeProwlarr(FakeArr):
     def __init__(self):
         self.name = "prowlarr"
         self.calls = []
-        self.config = {}
+        self.config = {"config/host": host_config()}
         self.db = {"applications": [{"id": 1, "name": "Radarr", "syncLevel": "addOnly"}, {"id": 2, "name": "Sonarr", "syncLevel": "fullSync"}],
                    "appprofile": [{"id": 1, "name": "Standard", "enableRss": True, "enableAutomaticSearch": True,
                                    "enableInteractiveSearch": True, "minimumSeeders": 1}]}
@@ -793,19 +803,58 @@ class TestApplyCheckMigrate(unittest.TestCase):
         self.assertIn(("radarr", "legacy_profile"), kinds)
         self.assertIn(("radarr", "legacy_format"), kinds)
         self.assertIn(("radarr", "legacy_release_profile"), kinds)
-        self.assertIn(("radarr", "blackhole"), kinds)
-        self.assertNotIn(("sonarr", "blackhole"), kinds, "a disabled blackhole client is fine")
+        self.assertNotIn("blackhole", {k for _, k in kinds}, "apply switches blackhole clients off itself")
         strict = next(f for f in found if f["kind"] == "unreachable")
         self.assertEqual(strict["app"], "sonarr")
         self.assertIn("minimum score 500", strict["message"])
         self.assertIn("best possible 100", strict["message"])
         self.assertTrue(all(f["hint"] for f in found))
 
-    def test_findings_after_migrate_leave_only_the_blackhole(self):
+    def test_findings_after_apply_and_migrate_are_empty(self):
         r = self.runner()
         r.execute(r.plan() + r.legacy_plan())
-        found = self.runner().findings()
-        self.assertEqual([(f["app"], f["kind"]) for f in found], [("radarr", "blackhole")])
+        self.assertEqual(self.runner().findings(), [])
+
+    def test_app_hygiene_d11_d12_d13(self):
+        r = self.runner()
+        whats = {(a.app, a.what) for a in r.plan()}
+        self.assertIn(("radarr", "disable download client Usenet Blackhole"), whats)
+        self.assertNotIn(("sonarr", "disable download client Usenet Blackhole"), whats, "already disabled")
+        self.assertIn(("radarr", "minimum availability tba -> released for 1 film(s)"), whats)
+        for app in ("radarr", "sonarr", "prowlarr"):
+            self.assertIn((app, "require the login on the local network too"), whats)
+        with mock.patch("builtins.print") as printed:
+            self.assertEqual(r.execute(r.plan()), 0, wire_arr.report["errors"])
+        self.assertNotIn(HASH, repr(printed.call_args_list) + repr(wire_arr.report), "the password hash is never shown")
+        self.assertFalse(next(c for c in self.radarr.db["downloadclient"] if c["id"] == 2)["enable"])
+        self.assertIn(("PUT", "downloadclient/2?forceSave=true"), self.radarr.calls)
+        self.assertEqual([m["minimumAvailability"] for m in self.radarr.db["movie"]], ["released", "released"])
+        for fake in (self.radarr, self.sonarr, self.prowlarr):
+            host = fake.config["config/host"]
+            self.assertEqual(host["authenticationRequired"], "enabled")
+            self.assertEqual((host["username"], host["password"], host["allowedHosts"]), ("admin", HASH, ""),
+                             "the rest of the host settings round-trip unchanged")
+        self.assertEqual(self.runner().plan(), [])
+
+    def test_login_rules(self):
+        self.sonarr.config["config/host"] = host_config(method="none", username="")
+        self.prowlarr.config["config/host"] = host_config(method="external")
+        self.radarr.config["config/host"] = host_config(method="forms", required="enabled")
+        r = self.runner()
+        self.assertFalse([a for a in r.plan() if a.what.startswith("require the login")],
+                         "no login, a reverse proxy, or already required: nothing to change")
+        found = [(f["app"], f["kind"]) for f in r.findings() if f["kind"] == "no_login"]
+        self.assertEqual(found, [("sonarr", "no_login")])
+
+    def test_a_refused_login_change_reports_only_the_messages(self):
+        def refuse(path, data):
+            return 400, [{"propertyName": "PasswordConfirmation", "errorMessage": "Must match Password", "attemptedValue": HASH}]
+        self.radarr.put = refuse
+        r = self.runner()
+        act = next(a for a in r.plan() if a.app == "radarr" and a.what.startswith("require the login"))
+        ok, detail = act.run()
+        self.assertFalse(ok)
+        self.assertEqual(detail, "HTTP 400: Must match Password")
 
     def test_family_profile_after_apply_is_reachable(self):
         r = self.runner()
@@ -899,7 +948,7 @@ class TestCmdProfilesStatusFile(unittest.TestCase):
         st = json.loads(self.status.read_text(encoding="utf-8"))
         self.assertFalse(st["in_sync"])
         self.assertTrue(st["changes"])
-        self.assertIn("blackhole", {f["kind"] for f in st["findings"]})
+        self.assertIn("disable download client Usenet Blackhole", {c["change"] for c in st["changes"]})
         self.assertEqual(st["settings"]["stuck_downloads"], "off")
         self.assertTrue(st["drift_since"])
         self.assertIsNone(st["last_apply"])
@@ -911,7 +960,7 @@ class TestCmdProfilesStatusFile(unittest.TestCase):
         self.assertEqual(st["changes"], [], "nothing left for Re-apply")
         self.assertTrue(st["last_apply"]["ok"])
         self.assertGreater(st["last_apply"]["changed"], 0)
-        self.assertFalse(st["in_sync"], "the legacy profile and the blackhole client still need a manual step")
+        self.assertFalse(st["in_sync"], "the legacy profile still needs a manual step (migrate)")
         self.assertTrue(all(f["hint"] for f in st["findings"]))
 
 
