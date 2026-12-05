@@ -73,8 +73,9 @@ For archival safety without generative distortion:
 
 ---
 
-## 5. Related Documentation
+## 5. Reference Scripts & Related Documentation
 
+* **[VHS Restoration Workstation Toolkit](../tools/vhs-restoration/README.md)** — Sanitized Python and PowerShell scripts (`faithful_restore.py`, `restore_worker.py`, `run_faithful.ps1`, `run_cnn.ps1`, and the experimental `run_seedvr2.ps1`).
 * **[Documentation Hub](README.md)** — Full Diátaxis index for the Homelab Blueprint repository.
 * **[Noodle Gallery & Immich Architecture Guide](NOODLE_GALLERY_AND_IMMICH_GUIDE.md)** — Self-hosted photo and video library archiving.
 * **[Hardware Acceleration (VAAPI & Intel QuickSync)](HARDWARE_ACCELERATION_VAAPI_QSV.md)** — Server-side transcoding and direct-play configuration.
