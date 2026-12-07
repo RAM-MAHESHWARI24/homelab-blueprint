@@ -79,6 +79,10 @@ class FakeSonarr:
             return 200, copy.deepcopy(self.manual)
         if path == "/api/v3/command":
             return 201, {}
+        if path.startswith("/api/v3/queue/") and method == "DELETE":
+            qid = int(path.split("/")[4].split("?")[0])
+            self.queue = [q for q in self.queue if q["id"] != qid]
+            return 200, {}
         return 404, None
 
     def posts(self, path):
@@ -287,6 +291,28 @@ class TestImportAndVerify(Base):
         status, doc = self.run_job(sonarr, now=T0 + 3600)
         self.assertEqual(sonarr.posts("/api/v3/command"), [])
         self.assertTrue(any(a["kind"] == "compact_import" for a in doc.state["alerts"]))
+
+    def test_a_held_release_is_blocklisted_and_the_title_moves_on(self):
+        """Seen live (Mr. Robot S02): a "Season 02" pack held season 3. It used to stay in the
+        queue, held again every hour, and block all compacting for the 7-day limit."""
+        sonarr = self.start()
+        wrong = [{"path": f"/data/torrents/tv/Succession.S01/Succession.S02E{n:02d}.mkv", "folderName": "Succession.S01",
+                  "episodes": [{"id": 50 + n, "seasonNumber": 2, "episodeNumber": n}]} for n in range(1, 11)]
+        sonarr.complete(PACK["title"], range(1, 11), 1.75 * GB)
+        sonarr.manual = wrong
+        status, doc = self.run_job(sonarr, now=T0 + 3600)
+        self.assertIn("not imported", status["state"])
+        self.assertEqual(sonarr.posts("/api/v3/command"), [], "nothing is imported")
+        (method, path, _), = [c for c in sonarr.calls if c[0] == "DELETE"]
+        self.assertIn("blocklist=true", path)
+        self.assertIn("skipRedownload=true", path, "the old files are fine: nothing is searched in its place")
+        self.assertEqual(sonarr.queue, [])
+        self.assertIsNone(doc.state["compact"]["inflight"], "the next run can pick again")
+        self.assertEqual(doc.state["compact"]["titles"]["sonarr:2:1"]["failures"], 1)
+        self.assertTrue(any("removed and blocklisted" in a.get("message", "") for a in doc.state["alerts"]
+                            if a["kind"] == "compact_import"))
+        status, _ = self.run_job(sonarr, now=T0 + 7200)
+        self.assertNotIn("in progress", status["state"])
 
     def test_import_held_for_the_wrong_series(self):
         sonarr = self.start()

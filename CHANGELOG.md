@@ -53,6 +53,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 - The schema migrator adds `MEDIA_PROFILES=off` to an existing install's `mediaserver.env`: an upgraded server keeps its current profiles until its owner runs `profiles migrate`.
 
 ### Fixed
+- Download Doctor compact replacement: a release whose files fail the import check (seen live: a "Season 02" pack holding season 3) is now removed and blocklisted at once. Before, it stayed in the queue, was held again every hour, and blocked all compacting for up to 7 days.
 - **TV auto-updater: TVs anywhere on the LAN are found.** The Add-a-TV wizard's **Scan LAN** swept only `dhcp_scan_range` (.30–.120 in the old template), so a TV at .128 never showed up and had to be typed in. It now sweeps the whole /24, and the default range for known TVs is the whole /24 too. A TV whose DHCP address changed while it had nothing to install was never looked for, and the dashboard showed it offline for good; each scheduled run now looks for active TVs that don't answer at their last address, at most once an hour.
 - Control Hub: counts of 0 showed blank across the dashboard (`escapeHtml` dropped every falsy value); they now show `0`.
 - Control Hub cleanup suggestions: a title's age counts from its latest play of any kind, so a film or season someone started again recently is not suggested.
