@@ -320,7 +320,9 @@ class CompactJob:
             if records:
                 state = str(records[0].get("trackedDownloadState") or "").lower()
                 if state in ("importpending", "importblocked") and not rel.get("import_sent"):
-                    self.manual_import(inf, rel, series, records[0])
+                    problems = self.manual_import(inf, rel, series, records[0])
+                    if problems:
+                        return self.reject(inf, rec, rel, records[0], problems)
                 pending.append(rel["title"])
             elif rel.get("import_sent") and self.d.now - rel["import_sent"] < IMPORT_WAIT:
                 pending.append(rel["title"])
@@ -342,7 +344,8 @@ class CompactJob:
                 out[ep["episodeNumber"]] = f
         return out
 
-    def manual_import(self, inf: Dict[str, Any], rel: Dict[str, Any], series: Dict[str, Any], record: Dict[str, Any]) -> None:
+    def manual_import(self, inf: Dict[str, Any], rel: Dict[str, Any], series: Dict[str, Any],
+                      record: Dict[str, Any]) -> List[str]:
         """The verified manual import of auto_import.py, over existing files: video files only,
         no samples, the series title in the name, exactly the expected episodes of this season."""
         did = record.get("downloadId")
@@ -365,9 +368,8 @@ class CompactJob:
         base = {"app": "sonarr", "title": inf["title"], "reason": "compact import", "release": rel["title"]}
         if problems:
             rel["import_problems"] = problems[:5]
-            self.d.alert("compact_import", f"{inf['title']}: import held for review: {problems[0]}")
             self.d.audit(dict(base, action="compact_import_held", detail=problems[:5]))
-            return
+            return problems
         files = []
         for f in {id(x): x for x in mapped.values()}.values():
             files.append({"path": f["path"], "folderName": f.get("folderName") or Path(str(f["path"])).parent.name,
@@ -381,6 +383,21 @@ class CompactJob:
         rel["import_sent"] = self.d.now
         self.d.audit(dict(base, action="compact_import", result="ok" if st in (200, 201) else f"HTTP {st} {str(body)[:120]}",
                           files=len(files)))
+        return []
+
+    def reject(self, inf: Dict[str, Any], rec: Dict[str, Any], rel: Dict[str, Any], record: Dict[str, Any],
+               problems: List[str]) -> Dict[str, Any]:
+        """A release whose files are not what it claims (seen live: a "Season 02" pack holding
+        season 3) is never imported. It is removed from the queue and blocklisted, so it is not
+        grabbed again; nothing is searched in its place (the old files are fine), and the attempt
+        counts as failed, so the next run can try the next candidate instead of waiting a week."""
+        removed = ""
+        if record.get("id") is not None:
+            st, body = self.sonarr.request_json(
+                f"/api/v3/queue/{record['id']}?removeFromClient=true&blocklist=true&skipRedownload=true", method="DELETE")
+            removed = "removed and blocklisted" if st in (200, 202, 204) else f"could not remove it (HTTP {st})"
+        self.d.alert("compact_import", f"{inf['title']}: {rel['title']} was not imported ({problems[0]}); {removed or 'left in the queue'}")
+        return self.fail(inf, rec, f"{rel['title']} not imported: {problems[0]}; {removed or 'left in the queue'}")
 
     def verify(self, inf: Dict[str, Any], rec: Dict[str, Any], files_now: Dict[int, Dict[str, Any]]) -> Dict[str, Any]:
         episodes = sorted({n for rel in inf["releases"] for n in rel["episodes"]})
