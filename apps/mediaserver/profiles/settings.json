@@ -191,5 +191,18 @@
       "radarr": "/data/torrents/movies",
       "tv-sonarr": "/data/torrents/tv"
     }
+  },
+  "bazarr": {
+    "enabled_providers": {
+      "merge": [
+        "podnapisi",
+        "gestdown"
+      ],
+      "why": "Two more providers that need no account: Podnapisi (films and TV, many languages) and Gestdown (TV, from Addic7ed)."
+    },
+    "upgrade_subs": {
+      "set": true,
+      "why": "Replace a subtitle with a better-scoring one for 7 days after it was downloaded."
+    }
   }
 }

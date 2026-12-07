@@ -52,7 +52,7 @@ from typing import Any, Dict, List, Optional, Tuple
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import profile_pack as pp  # noqa: E402  (same folder; standard library only)
 
-PORTS = {"radarr": 7878, "sonarr": 8989, "prowlarr": 9696, "qbittorrent": 8080, "jellyfin": 8096, "seerr": 5055}
+PORTS = {"radarr": 7878, "sonarr": 8989, "prowlarr": 9696, "qbittorrent": 8080, "jellyfin": 8096, "seerr": 5055, "bazarr": 6767}
 # Container-to-container addresses (compose default network, service names)
 INTERNAL = {
     "radarr": "http://radarr:7878",
@@ -245,6 +245,48 @@ class QBit:
 
 
 # ------------------------------------------------------------------------ *arr apps
+def read_bazarr_key(config_dir: Path) -> str:
+    """Bazarr's own key: `apikey` under the top-level `auth:` section of config/config.yaml (the
+    file also holds the Radarr and Sonarr keys). Standard library only, so a line scan."""
+    path = config_dir / "bazarr" / "config" / "config.yaml"
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return ""
+    in_auth = False
+    for line in lines:
+        if line and not line[0].isspace():
+            in_auth = line.split("#", 1)[0].strip() == "auth:"
+            continue
+        if in_auth and line.strip().startswith("apikey:"):
+            return line.split(":", 1)[1].strip().strip("'\"")
+    return ""
+
+
+class Bazarr:
+    """The two calls the pack needs. Settings are saved as form fields, as Bazarr's own UI does."""
+
+    def __init__(self, host: str, api_key: str):
+        self.base = f"http://{host}:{PORTS['bazarr']}/api"
+        self.headers = {"X-API-KEY": api_key}
+
+    def settings(self) -> Tuple[int, Any]:
+        st, body, _ = http(f"{self.base}/system/settings", headers=self.headers)
+        return st, jloads(body, None)
+
+    def save(self, fields: List[Tuple[str, str]]) -> Tuple[int, str]:
+        req = urllib.request.Request(f"{self.base}/system/settings", data=urllib.parse.urlencode(fields).encode(),
+                                     headers=dict(self.headers, **{"Content-Type": "application/x-www-form-urlencoded"}),
+                                     method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                return resp.status, ""
+        except urllib.error.HTTPError as e:
+            return e.code, e.read().decode("utf-8", errors="replace")[:200]
+        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as e:
+            return 0, str(e)[:200]
+
+
 def read_api_key(config_dir: Path, app: str, retries: int = 40) -> str:
     xml_path = config_dir / app / "config.xml"
     for _ in range(retries):
@@ -755,8 +797,9 @@ class PackRunner:
 
     def __init__(self, pack: Dict[str, Any], settings: Dict[str, Any], arrs: Dict[str, "Arr"],
                  prowlarr: Optional["Arr"] = None, qbit: Optional[QBit] = None, data_dir: str = "",
-                 puid: int = 1000, pgid: int = 1000):
+                 puid: int = 1000, pgid: int = 1000, bazarr: Optional[Bazarr] = None):
         self.pack, self.s, self.arrs, self.prowlarr, self.qbit = pack, settings, arrs, prowlarr, qbit
+        self.bazarr = bazarr
         self.data_dir, self.puid, self.pgid = data_dir, puid, pgid
         self.notes: List[str] = []
         self.errors: List[str] = []
@@ -797,6 +840,8 @@ class PackRunner:
             actions += self._plan_prowlarr()
         if self.qbit is not None:
             actions += self._plan_qbit()
+        if self.bazarr is not None:
+            actions += self._plan_bazarr()
         return actions
 
     def _desired_formats(self, app: str, arr: "Arr") -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
@@ -1040,6 +1085,34 @@ class PackRunner:
                                       ["for indexers with live, accurate seeder counts; assign it per indexer"],
                                       run=lambda pl=payload: self._ok(*p.post("appprofile", pl)), required=False))
         return actions
+
+    def _plan_bazarr(self) -> List[Action]:
+        """More subtitle providers (merged, never removed) and subtitle upgrades. The settings
+        answer also holds provider logins, so only these two fields are read or reported."""
+        cfg = self.pack["settings"].get("bazarr") or {}
+        st, data = self.bazarr.settings()
+        general = (data or {}).get("general") if isinstance(data, dict) else None
+        if st != 200 or not isinstance(general, dict):
+            self.errors.append(f"bazarr: GET system/settings -> HTTP {st}")
+            return []
+        actions = []
+        cur = [str(p) for p in general.get("enabled_providers") or []]
+        add = [p for p in cfg.get("enabled_providers", {}).get("merge", []) if p not in cur]
+        if add:
+            want = cur + add
+            actions.append(Action("bazarr", "subtitle providers " + ", ".join(add), [f"enabled providers: {', '.join(cur) or '(none)'} -> {', '.join(want)}"],
+                                  run=lambda w=want: self._bazarr_save([("settings-general-enabled_providers", p) for p in w]),
+                                  required=False))
+        up = cfg.get("upgrade_subs")
+        if up and general.get("upgrade_subs") != up["set"]:
+            actions.append(Action("bazarr", "subtitle upgrades on", [f"upgrade subtitles: {general.get('upgrade_subs')} -> {up['set']}"],
+                                  run=lambda v=up["set"]: self._bazarr_save([("settings-general-upgrade_subs", "true" if v else "false")]),
+                                  required=False))
+        return actions
+
+    def _bazarr_save(self, fields: List[Tuple[str, str]]) -> Tuple[bool, str]:
+        st, detail = self.bazarr.save(fields)
+        return (True, f"HTTP {st}") if st in (200, 204) else (False, f"HTTP {st}: {detail}")
 
     def _qbit_wanted(self, prefs: Dict[str, Any]) -> Dict[str, Any]:
         cfg = self.pack["settings"]["qbittorrent"]
@@ -1322,7 +1395,15 @@ def cmd_profiles(args) -> int:
     if report["errors"]:
         save([], [], [])
         return 2
-    runner = PackRunner(pack, settings, arrs, prowlarr, qbit, data_dir=args.data_dir, puid=args.puid, pgid=args.pgid)
+    bazarr = None
+    if "bazarr" not in (args.skip or []):
+        key = read_bazarr_key(Path(args.config_dir))
+        if key:
+            bazarr = Bazarr(args.host, key)
+        else:
+            step("bazarr: settings", True, "skipped (no Bazarr config with an API key)", required=False)
+    runner = PackRunner(pack, settings, arrs, prowlarr, qbit, data_dir=args.data_dir, puid=args.puid, pgid=args.pgid,
+                        bazarr=bazarr)
     actions = runner.plan()
     if args.action == "migrate":
         actions += runner.legacy_plan()
@@ -1479,7 +1560,7 @@ def main() -> int:
     prof.add_argument("--data-dir", default="", help="Host path mounted as /data (creates the recycle bin folder)")
     prof.add_argument("--puid", type=int, default=1000)
     prof.add_argument("--pgid", type=int, default=1000)
-    prof.add_argument("--skip", action="append", choices=["radarr", "sonarr", "prowlarr", "qbittorrent"], help="Leave one app out")
+    prof.add_argument("--skip", action="append", choices=["radarr", "sonarr", "prowlarr", "qbittorrent", "bazarr"], help="Leave one app out")
     prof.add_argument("--pack-dir", default="", help=argparse.SUPPRESS)
     prof.add_argument("--retries", type=int, default=20, help="Reachability retries (3s apart)")
     prof.add_argument("--dry-run", action="store_true", help="migrate: print the plan only")
