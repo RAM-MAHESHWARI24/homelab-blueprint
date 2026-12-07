@@ -118,6 +118,8 @@ Find the most efficient entry point based on your current task:
   * *Why it matters:* Backup, reuse of an existing Immich database password/version, cut-over/rollback, and upgrading or syncing host helpers on an already-installed v2 server.
 * **[Control Hub Alerts: Channels and Setup](CONTROL_HUB_ALERTS.md)**
   * *Why it matters:* What triggers an alert and step-by-step setup for ntfy (public, account or self-hosted with a password), Telegram, Discord and email, with quiet hours and error fixes.
+* **[Control Hub media cards](../apps/control-hub/README.md)**
+  * *Why it matters:* What the Apps and Overview cards show for the media pipeline: the download queue and Download Doctor, release profiles and drift, library insights and the indexer scoreboard, the request tracker ("why isn't it downloading?") and cleanup suggestions, the activity feed, and what each TV is playing.
 * **[Control Hub Configuration Center](CONTROL_HUB_CONFIGURATION_CENTER.md)**
   * *Why it matters:* Architectural guide to the 5-view Operations Console at `:7575`, real-time 13-service port polling, live `os.link` storage testing, 120-second Netplan static IP confirmation, and AI Copilot diagnostics.
 * **[Control Hub Improvement & De-AI Redesign Plan](../Control%20Hub%20Improvement%20Plan.md)**

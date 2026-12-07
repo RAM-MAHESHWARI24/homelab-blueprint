@@ -10,6 +10,7 @@ A browser-driven installer for an Ubuntu home server. It sets up a media stack, 
 - **Installs and wires the media chain.** qBittorrent, Prowlarr, Radarr, Sonarr, Bazarr, Jellyfin and Seerr come up with download clients, root folders, Prowlarr app sync, Jellyfin libraries and Seerr already configured.
 - **Adds a photo library** (Open-Noodle Gallery, an Immich fork) with optional scheduled ML, a face-tag XMP exporter and nightly backup.
 - **Runs a dashboard**, the Control Hub, for health, container lifecycle & inline logs, downloads & media/photo hubs, storage analytics & cleanup, cron schedules, sleep scheduling, static-IP changes, alerts, Tailscale HTTPS, PWA push notifications, and Home Assistant/UPS integrations.
+- **Keeps the media pipeline honest.** Release profiles owned by the repo (dual audio, compact 1080p) with drift checks, a Download Doctor that replaces stuck downloads through the apps, and Control Hub cards for the queue, what each TV is playing, library insights and an indexer scoreboard, where each request is (and why it isn't downloading), watched titles that can go, recent downloads, and optional "ready to watch" messages for the family.
 - **Changes the server's IP safely.** A new static address is reverted automatically unless you confirm it from the new address.
 - **Offers opt-ins** for Sleep Guard (scheduled suspend and wake), Samba shares, Tailscale subnet routing, an Android TV app updater, and regional workarounds (Byparr, TMDB bypass, container DNS override).
 
