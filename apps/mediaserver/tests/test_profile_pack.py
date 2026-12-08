@@ -999,3 +999,67 @@ class TestSettingsResolution(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FakeBazarr:
+    SECRET = "provider-password-never-printed"
+
+    def __init__(self, providers=("opensubtitlescom", "yifysubtitles", "subdl"), upgrade=False):
+        self.general = {"enabled_providers": list(providers), "upgrade_subs": upgrade, "minimum_score": 90}
+        self.saved = []
+
+    def settings(self):
+        return 200, {"general": copy.deepcopy(self.general), "opensubtitlescom": {"username": "u", "password": self.SECRET}}
+
+    def save(self, fields):
+        self.saved.append(list(fields))
+        providers = [v for k, v in fields if k == "settings-general-enabled_providers"]
+        if providers:
+            self.general["enabled_providers"] = providers
+        for k, v in fields:
+            if k == "settings-general-upgrade_subs":
+                self.general["upgrade_subs"] = v == "true"
+        return 204, ""
+
+
+class TestBazarr(unittest.TestCase):
+    def setUp(self):
+        wire_arr.report.update({"steps": [], "errors": [], "warnings": []})
+
+    def runner(self, bazarr):
+        return wire_arr.PackRunner(PACK, settings(), {}, None, None, bazarr=bazarr)
+
+    def test_providers_are_merged_and_upgrades_switched_on(self):
+        bz = FakeBazarr()
+        r = self.runner(bz)
+        whats = [a.what for a in r.plan()]
+        self.assertEqual(whats, ["subtitle providers podnapisi, gestdown", "subtitle upgrades on"])
+        with mock.patch("builtins.print") as printed:
+            self.assertEqual(r.execute(r.plan()), 0)
+        self.assertNotIn(FakeBazarr.SECRET, repr(printed.call_args_list) + repr(wire_arr.report) + repr(r.plan()))
+        self.assertEqual(bz.general["enabled_providers"], ["opensubtitlescom", "yifysubtitles", "subdl", "podnapisi", "gestdown"])
+        self.assertTrue(bz.general["upgrade_subs"])
+        self.assertEqual(self.runner(bz).plan(), [])
+
+    def test_a_provider_the_user_added_is_kept_and_nothing_is_removed(self):
+        bz = FakeBazarr(providers=("gestdown", "addic7ed"), upgrade=True)
+        r = self.runner(bz)
+        r.execute(r.plan())
+        self.assertEqual(bz.general["enabled_providers"], ["gestdown", "addic7ed", "podnapisi"])
+
+    def test_unreachable_bazarr_is_an_error_not_a_change(self):
+        class Down(FakeBazarr):
+            def settings(self):
+                return 0, None
+        r = self.runner(Down())
+        self.assertEqual(r.plan(), [])
+        self.assertTrue(any("bazarr" in e for e in r.errors))
+
+    def test_key_is_read_from_the_auth_section(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = Path(tmp) / "bazarr" / "config"
+            cfg.mkdir(parents=True)
+            (cfg / "config.yaml").write_text("radarr:\n  apikey: radarrkey\nauth:\n  type: form\n  apikey: 'bazarrkey'\n"
+                                             "sonarr:\n  apikey: sonarrkey\n", encoding="utf-8")
+            self.assertEqual(wire_arr.read_bazarr_key(Path(tmp)), "bazarrkey")
+            self.assertEqual(wire_arr.read_bazarr_key(Path(tmp) / "missing"), "")
