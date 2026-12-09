@@ -34,6 +34,10 @@ updates_bp = Blueprint("updates", __name__)
 
 APP_VERSION = "2.2.0"
 _SEMVER_TAG_RE = re.compile(r"^v?\d+\.\d+\.\d+$")
+_STATUS_TTL = 60.0
+
+_status_lock = threading.Lock()
+_status_cache: Dict = {"at": 0.0, "data": {}}
 
 _bg_lock = threading.Lock()
 _bg_running = False
@@ -76,6 +80,28 @@ def _run_helper(args: List[str], timeout: int = 900) -> Dict:
     return {"ok": res.returncode == 0, "error": (res.stderr or res.stdout or f"exit {res.returncode}")[:240]}
 
 
+def _helper_status(fresh: bool = False) -> Dict:
+    """The checkout's branch and HEAD from `homelab-update status` (cached for a minute)."""
+    if not _helper_available():
+        return {}
+    with _status_lock:
+        if not fresh and time.time() - _status_cache["at"] < _STATUS_TTL:
+            return dict(_status_cache["data"])
+    res = _run_helper(["status"], timeout=20)
+    data = {k: res.get(k) for k in ("branch", "head", "git_clean", "git_ref", "repo")} if res.get("ok") else {}
+    with _status_lock:
+        _status_cache.update(at=time.time(), data=data)
+    return dict(data)
+
+
+def _channel() -> str:
+    return updates.load_policy(Path(UPDATES_POLICY_FILE))["channel"]
+
+
+def _develop_repo() -> Optional[str]:
+    return UPDATES_BLUEPRINT_REPO if _channel() == "develop" else None
+
+
 def _job_snapshot() -> Dict:
     with _job_lock:
         return {**_job_state, "results": list(_job_state.get("results") or [])}
@@ -112,6 +138,8 @@ def _start_job(kind: str, target: str, runner) -> Optional[Dict]:
                 "message": outcome.get("message") or ("Completed." if outcome.get("ok") else "Update failed."),
                 "results": list(outcome.get("results") or []),
             })
+        with _status_lock:
+            _status_cache["at"] = 0.0
 
     threading.Thread(target=_thread_target, name="updates-job", daemon=True).start()
     return snap
@@ -156,7 +184,8 @@ def _trigger_background_refresh(containers: List[Dict]) -> None:
     def _worker() -> None:
         global _bg_running
         try:
-            cache = updates.refresh_if_due(Path(UPDATES_CACHE_FILE), containers, [UPDATES_BLUEPRINT_REPO], force=False)
+            cache = updates.refresh_if_due(Path(UPDATES_CACHE_FILE), containers, [UPDATES_BLUEPRINT_REPO], force=False,
+                                           develop_repo=_develop_repo())
             _maybe_run_auto_patch(containers, cache)
         finally:
             with _bg_lock:
@@ -182,6 +211,9 @@ def get_updates_report(refresh_mode: str = "cache") -> Dict:
     docker_available = containers is not None
     container_list = containers if containers is not None else []
 
+    policy = updates.load_policy(Path(UPDATES_POLICY_FILE))
+    channel = policy["channel"]
+    develop_repo = UPDATES_BLUEPRINT_REPO if channel == "develop" else None
     throttled = False
     cooldown_remaining_s = 0
     cache = updates.load_cache(cache_path)
@@ -192,12 +224,17 @@ def get_updates_report(refresh_mode: str = "cache") -> Dict:
             throttled = True
             cooldown_remaining_s = int(max(1, updates.MIN_MANUAL_INTERVAL - age))
         else:
-            cache = updates.refresh_if_due(cache_path, container_list, [UPDATES_BLUEPRINT_REPO], force=True)
+            cache = updates.refresh_if_due(cache_path, container_list, [UPDATES_BLUEPRINT_REPO], force=True,
+                                           develop_repo=develop_repo)
     elif refresh_mode == "due" and UPDATES_AUTO_CHECK and container_list and age >= updates.CHECK_EVERY_SECONDS:
         _trigger_background_refresh(container_list)
 
     helper_ok = _helper_available()
-    self_row = updates.blueprint_row(f"v{APP_VERSION}", cache, UPDATES_BLUEPRINT_REPO)
+    status = _helper_status()
+    if channel == "develop":
+        self_row = updates.develop_row(cache, status)
+    else:
+        self_row = updates.blueprint_row(f"v{APP_VERSION}", cache, UPDATES_BLUEPRINT_REPO)
     rep = updates.report(container_list, cache, self_row=self_row)
     rep["docker_available"] = docker_available
     rep["checked_at_str"] = _format_checked_at(rep.get("checked_at"))
@@ -205,12 +242,22 @@ def get_updates_report(refresh_mode: str = "cache") -> Dict:
     rep["cooldown_remaining_s"] = cooldown_remaining_s
     rep["auto_check_enabled"] = UPDATES_AUTO_CHECK
     rep["helper_available"] = helper_ok
-    rep["policy"] = updates.load_policy(Path(UPDATES_POLICY_FILE))
+    rep["policy"] = policy
+    rep["channel"] = {
+        "channel": channel,
+        "branch": status.get("branch"),
+        "head": (status.get("head") or "")[:7] or None,
+        "clean": status.get("git_clean"),
+        "develop": cache.get("develop") if channel == "develop" else None,
+    }
     rep["job"] = _job_snapshot()
     rep["self_update"] = {
         "available": helper_ok,
         "current": self_row.get("current"),
         "latest": self_row.get("latest"),
+        "latest_sha": self_row.get("latest_sha"),
+        "channel": channel,
+        "branch": status.get("branch"),
         "release_url": self_row.get("release_url"),
         "update_ready": bool(helper_ok and self_row.get("kind") in ("update", "rebuild", "major") and self_row.get("latest")),
         "kind": self_row.get("kind"),
@@ -242,12 +289,25 @@ def api_updates_job():
 def api_updates_policy():
     """Updates automatic patch-only update preference."""
     body = request.get_json(silent=True) or {}
-    if "auto_patch" not in body or not isinstance(body["auto_patch"], bool):
+    has_auto, has_channel = "auto_patch" in body, "channel" in body
+    if not (has_auto or has_channel):
+        return jsonify({"ok": False, "error": "Provide boolean 'auto_patch' or 'channel'."}), 400
+    if has_auto and not isinstance(body["auto_patch"], bool):
         return jsonify({"ok": False, "error": "Provide boolean 'auto_patch'."}), 400
+    if has_channel and body["channel"] not in ("stable", "develop"):
+        return jsonify({"ok": False, "error": "Channel must be 'stable' or 'develop'."}), 400
     policy_path = Path(UPDATES_POLICY_FILE)
     cur = updates.load_policy(policy_path)
-    cur["auto_patch"] = body["auto_patch"]
+    if has_auto:
+        cur["auto_patch"] = body["auto_patch"]
+    if has_channel:
+        cur["channel"] = body["channel"]
     saved = updates.save_policy(policy_path, cur)
+    if has_channel and saved["channel"] == "develop":
+        # First look at develop right away; later checks follow the usual cadence.
+        containers = updates.running_containers() or []
+        updates.refresh_if_due(Path(UPDATES_CACHE_FILE), containers, [UPDATES_BLUEPRINT_REPO], force=True,
+                               develop_repo=UPDATES_BLUEPRINT_REPO)
     return jsonify({"ok": True, "policy": saved})
 
 
@@ -315,31 +375,42 @@ def api_self_update():
         return jsonify({"ok": False, "error": "Blueprint self-update helper is not installed on this host."}), 404
 
     body = request.get_json(silent=True) or {}
-    tag = str(body.get("tag") or "").strip() or None
-    if tag and not _SEMVER_TAG_RE.match(tag):
-        return jsonify({"ok": False, "error": "Release tag must look like vX.Y.Z."}), 400
-
+    switch = ["--allow-branch-switch"] if body.get("allow_branch_switch") is True else []
     rep = get_updates_report(refresh_mode="cache")
-    if not tag:
-        latest = (rep.get("self_update") or {}).get("latest")
-        if latest and _SEMVER_TAG_RE.match(str(latest)):
-            tag = str(latest)
 
-    args = ["self-update", *(["--tag", tag] if tag else [])]
+    if body.get("channel") == "develop":
+        green = ((rep.get("channel") or {}).get("develop") or {}).get("green") or {}
+        commit = str(body.get("commit") or "").strip().lower()
+        if rep["channel"]["channel"] != "develop":
+            return jsonify({"ok": False, "error": "Switch the update channel to Develop first."}), 400
+        if not green.get("sha") or commit != green["sha"]:
+            return jsonify({"ok": False, "error": "That is not the newest develop commit with passing checks; check again."}), 409
+        args = ["self-update", "--channel", "develop", "--commit", commit, *switch]
+        label = f"develop {commit[:7]}"
+    else:
+        tag = str(body.get("tag") or "").strip() or None
+        if tag and not _SEMVER_TAG_RE.match(tag):
+            return jsonify({"ok": False, "error": "Release tag must look like vX.Y.Z."}), 400
+        if not tag:
+            latest = (rep.get("self_update") or {}).get("latest")
+            if latest and _SEMVER_TAG_RE.match(str(latest)):
+                tag = str(latest)
+        args = ["self-update", *(["--tag", tag] if tag else []), *switch]
+        label = tag or "latest release"
 
     def _runner() -> Dict:
         res = _run_helper(args, timeout=1800)
         ok = bool(res.get("ok"))
         rolled = bool(res.get("rolled_back"))
         if ok and res.get("changed"):
-            msg = f"Blueprint updated to {res.get('tag')}; Control Hub restart scheduled."
+            msg = f"Blueprint updated to {res.get('tag') or 'develop ' + str(res.get('short'))}; Control Hub restart scheduled."
         elif ok:
             msg = res.get("message") or "Blueprint already up to date."
         else:
             msg = res.get("error") or "Blueprint self-update failed."
         return {"ok": ok, "rolled_back": rolled, "message": msg, "results": [res]}
 
-    job = _start_job("self_update", tag or "latest release", _runner)
+    job = _start_job("self_update", label, _runner)
     if job is None:
         return jsonify({"ok": False, "error": "Another update job is already running."}), 409
     return jsonify({"ok": True, "job": job}), 202

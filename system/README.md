@@ -47,13 +47,22 @@ rclone config; it is passed to rclone as a single argument, never through a shel
 Installed to `/usr/local/sbin/homelab-update` with the Control Hub and allowed via one sudoers
 drop-in entry (`/usr/local/sbin/homelab-update *`). It lets the Control Hub apply safe pinned
 container updates with automatic config backup + healthcheck + rollback, and self-update the
-blueprint checkout on release tags:
+blueprint checkout on release tags (Stable channel) or on develop commits whose checks passed (Develop channel):
 
 ```bash
-sudo homelab-update status                          # install dir, git clean/ref state
+sudo homelab-update status                          # install dir, git clean/ref state, branch, HEAD, GitHub repo
 sudo homelab-update app qbittorrent 5.3.1_v2.1.3-ls490   # backup config, update pin override, pull/up, rollback on failure
 sudo homelab-update self-update --tag v2.2.0        # fetch release tag in /opt/homelab-blueprint & re-apply setup
+sudo homelab-update self-update --channel develop --commit <40-char sha>   # a green develop commit
 ```
+
+The develop channel checks, as root, that the commit is on `origin/develop`, is not older than the running
+checkout, and that every GitHub Actions check run on it finished without failing (it reads the public
+checks API; set `GITHUB_TOKEN` for a private repository). A checkout on the `develop` branch is
+fast-forwarded; a detached one moves to the commit. Leaving a named branch (for example a release tag
+picked while on `develop`, or develop picked while on a feature branch) is refused unless
+`--allow-branch-switch` is given, which the Control Hub only sends after asking. If the requirements
+install or setup re-apply fails, the old commit and branch are put back.
 
 App version overrides are stored atomically in `/etc/homelab/<project>.pins.yml` so the blueprint Git
 checkout stays clean during updates and re-running the installer preserves pinned app upgrades.

@@ -141,7 +141,7 @@ Keep `/opt/immich` and `/root/pre-v2` for a few weeks.
 
 On an already-installed v2 server under `/opt/homelab-blueprint`:
 
-1. **Update application code:** Use Control Hub's **Update Centre -> Self-Update Blueprint**, or pull on the host directly:
+1. **Update application code:** Use Control Hub's **Update Centre -> Self-Update Blueprint** (pick **Blueprint channel: Develop** to follow develop commits whose GitHub Actions checks passed instead of release tags), or pull on the host directly:
 
    ```bash
    sudo git -C /opt/homelab-blueprint pull --ff-only origin develop   # or checkout a release tag such as v2.2.0

@@ -5,7 +5,7 @@
  * handles Blueprint self-updates, and toggles optional auto-patch updates.
  */
 
-import { $, copyTextToClipboard } from "../shared/dom.js";
+import { $, confirmAction, copyTextToClipboard } from "../shared/dom.js";
 import { ENDPOINTS } from "../config.js";
 import { escapeHtml } from "../shared/formatters.js";
 import { showToast } from "../shared/toast.js";
@@ -23,6 +23,8 @@ const btnSelfUpdate = $("btn-self-update");
 const btnAutoPatch = $("btn-updates-auto-patch");
 const checkUpdatesSpinner = $("updates-check-spinner");
 const checkUpdatesLabel = $("updates-check-label");
+const channelBox = $("updates-channel");
+const channelNote = $("updates-channel-note");
 
 let lastUpdatesSignature = "";
 let jobPollTimer = null;
@@ -87,6 +89,9 @@ function scheduleJobPoll() {
 
 function renderActionCell(row, title, helperAvailable, jobRunning) {
   if (row.container === "control-hub") {
+    if (helperAvailable && row.channel === "develop" && row.kind === "update" && row.latest_sha) {
+      return `<button type="button" class="btn-primary btn-apply-self-update" data-commit="${escapeHtml(row.latest_sha)}" ${jobRunning ? "disabled" : ""} aria-label="Update Homelab Blueprint to develop ${escapeHtml(row.latest)}">Update</button>`;
+    }
     if (helperAvailable && row.latest && ["update", "rebuild", "major"].includes(row.kind)) {
       return `<button type="button" class="btn-primary btn-apply-self-update" data-tag="${escapeHtml(row.latest)}" ${jobRunning ? "disabled" : ""}>Self-Update</button>`;
     }
@@ -107,6 +112,34 @@ function renderActionCell(row, title, helperAvailable, jobRunning) {
   return `<span class="text-muted font-mono">${row.kind === "up_to_date" ? "Current" : "Manual"}</span>`;
 }
 
+function renderChannel(data, helperAvailable, jobRunning) {
+  if (!channelBox) return;
+  const info = data.channel || {};
+  channelBox.hidden = !helperAvailable;
+  if (!helperAvailable) return;
+  const channel = info.channel === "develop" ? "develop" : "stable";
+  channelBox.querySelectorAll("[data-channel]").forEach((btn) => {
+    btn.setAttribute("aria-pressed", btn.dataset.channel === channel ? "true" : "false");
+    btn.disabled = jobRunning;
+  });
+  if (!channelNote) return;
+  const where = info.branch ? `on branch ${info.branch}` : "detached";
+  const head = info.head ? `running ${info.head} (${where})` : "";
+  if (channel === "stable") {
+    channelNote.textContent = ["Release tags only", head].filter(Boolean).join(" · ");
+    return;
+  }
+  const dev = info.develop || {};
+  const parts = ["Newest develop commit whose GitHub Actions checks all passed"];
+  if (dev.green) parts.push(`${dev.green.short}: ${dev.green.message}`);
+  const waiting = (dev.newer || []).filter((c) => c.state === "running").length;
+  const failed = (dev.newer || []).filter((c) => c.state === "failed").length;
+  if (waiting) parts.push(`${waiting} newer still being checked`);
+  if (failed) parts.push(`${failed} newer failed checks`);
+  if (head) parts.push(head);
+  channelNote.textContent = parts.join(" · ");
+}
+
 export function renderUpdates(data) {
   if (!data || !updatesTableWrap) return;
   state.updatesSnapshot = data;
@@ -122,6 +155,7 @@ export function renderUpdates(data) {
   const selfInfo = data.self_update || {};
 
   renderJobBanner(job);
+  renderChannel(data, helperAvailable, jobRunning);
 
   if (btnAutoPatch) {
     btnAutoPatch.hidden = !helperAvailable;
@@ -141,7 +175,7 @@ export function renderUpdates(data) {
     btnSelfUpdate.hidden = !showSelf;
     btnSelfUpdate.disabled = jobRunning;
     if (selfInfo.latest) {
-      btnSelfUpdate.textContent = `Self-Update (${selfInfo.latest})`;
+      btnSelfUpdate.textContent = selfInfo.channel === "develop" ? `Update to develop ${selfInfo.latest}` : `Self-Update (${selfInfo.latest})`;
     }
   }
 
@@ -183,7 +217,7 @@ export function renderUpdates(data) {
   const sig = JSON.stringify([
     helperAvailable,
     jobRunning,
-    rows.map((r) => [r.container, r.current, r.latest, r.kind, r.reason, r.one_click_allowed]),
+    rows.map((r) => [r.container, r.current, r.latest, r.kind, r.reason, r.one_click_allowed, r.channel]),
   ]);
   if (sig === lastUpdatesSignature && updatesTableWrap.querySelector("table")) {
     renderOverview();
@@ -265,7 +299,7 @@ export function renderUpdates(data) {
   });
 
   updatesTableWrap.querySelectorAll(".btn-apply-self-update").forEach((btn) => {
-    btn.addEventListener("click", () => startSelfUpdate(btn.dataset.tag || ""));
+    btn.addEventListener("click", () => startSelfUpdate(btn.dataset.tag || "", btn.dataset.commit || "", btn));
   });
 
   renderOverview();
@@ -292,19 +326,35 @@ async function startAppUpdate(payload) {
   }
 }
 
-async function startSelfUpdate(tag) {
+async function startSelfUpdate(tag, commit = "", triggerEl = null) {
+  const info = state.updatesSnapshot?.channel || {};
+  const target = commit ? `develop ${commit.slice(0, 7)}` : (tag || "the latest release");
+  const leaving = info.branch && !(commit && info.branch === "develop");
+  const steps = "The update helper re-applies setup and restarts the Control Hub; if setup fails it puts the old checkout back.";
+  const message = leaving
+    ? `The server checkout is on branch ${info.branch}. Updating to ${target} moves it off that branch${commit ? "" : ", which can be older than what is running now"}. ${steps}`
+    : `${steps} The page reloads data once the hub is back.`;
+  const ok = await confirmAction({
+    title: `Update Homelab Blueprint to ${target}?`,
+    message,
+    confirmLabel: leaving ? "Switch and update" : "Update",
+    triggerEl,
+  });
+  if (!ok) return;
+  const body = commit ? { channel: "develop", commit } : (tag ? { tag } : {});
+  if (leaving) body.allow_branch_switch = true;
   try {
     const res = await fetch(ENDPOINTS.updatesSelfUpdate, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(tag ? { tag } : {}),
+      body: JSON.stringify(body),
     });
     const data = await res.json();
     if (!res.ok) {
       showToast("Self-Update Unavailable", data.error || "Could not start blueprint self-update.", "warning");
       return;
     }
-    showToast("Blueprint Update Started", "Updating release tag and re-applying configuration.", "info");
+    showToast("Blueprint Update Started", `Moving to ${target} and re-applying configuration.`, "info");
     renderJobBanner(data.job);
   } catch (_) {
     showToast("Self-Update Error", "Could not start blueprint self-update.", "danger");
@@ -337,6 +387,40 @@ async function toggleAutoPatch() {
     showToast("Policy Error", "Could not save auto-patch setting.", "danger");
   } finally {
     btnAutoPatch.disabled = false;
+  }
+}
+
+async function setChannel(channel, btn) {
+  const current = state.updatesSnapshot?.channel?.channel || "stable";
+  if (channel === current) return;
+  if (channel === "develop") {
+    const ok = await confirmAction({
+      title: "Follow the develop branch?",
+      message: "The Updates card then offers the newest develop commit whose GitHub Actions checks all passed, instead of release tags. Nothing changes on the server until you press Update.",
+      confirmLabel: "Follow develop",
+      triggerEl: btn,
+    });
+    if (!ok) return;
+  }
+  btn.disabled = true;
+  try {
+    const res = await fetch(ENDPOINTS.updatesPolicy, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ channel }),
+    });
+    const data = await res.json();
+    if (res.ok && data.ok) {
+      showToast("Channel Saved", channel === "develop" ? "Following develop commits with passing checks." : "Following release tags.", "success");
+      lastUpdatesSignature = "";
+      await fetchUpdates();
+    } else {
+      showToast("Channel Not Saved", data.error || "Could not save the update channel.", "danger");
+    }
+  } catch (_) {
+    showToast("Channel Error", "Could not save the update channel.", "danger");
+  } finally {
+    btn.disabled = false;
   }
 }
 
@@ -391,8 +475,14 @@ export function setupUpdates() {
   }
   if (btnSelfUpdate) {
     btnSelfUpdate.addEventListener("click", () => {
-      const latest = state.updatesSnapshot?.self_update?.latest || "";
-      startSelfUpdate(latest);
+      const self = state.updatesSnapshot?.self_update || {};
+      if (self.channel === "develop") startSelfUpdate("", self.latest_sha || "", btnSelfUpdate);
+      else startSelfUpdate(self.latest || "", "", btnSelfUpdate);
+    });
+  }
+  if (channelBox) {
+    channelBox.querySelectorAll("[data-channel]").forEach((btn) => {
+      btn.addEventListener("click", () => setChannel(btn.dataset.channel, btn));
     });
   }
   if (btnAutoPatch) {

@@ -279,9 +279,11 @@ class TestControlHubUiAccessibility(unittest.TestCase):
         cls.app.view_functions["backup_sync.list_backup_remotes"] = mock_remotes
         cls.app.view_functions["backup_sync.test_backup_remote"] = mock_remote_test
 
+        cls.updates_channel = "stable"
+
         def mock_updates_status():
             from flask import jsonify
-            return jsonify({
+            data = {
                 "checked_at": 1700000000,
                 "checked_at_str": "2026-11-24 12:00 UTC",
                 "pending": 1,
@@ -307,7 +309,21 @@ class TestControlHubUiAccessibility(unittest.TestCase):
                         "command": "cd /srv/stacks/media && sudo docker compose up -d jellyfin",
                     },
                 ],
-            })
+                "channel": {"channel": "stable", "branch": None, "head": "7d24811", "clean": True, "develop": None},
+            }
+            if cls.updates_channel == "develop":
+                green = {"sha": "a1b2c3d" + "0" * 33, "short": "a1b2c3d", "message": "feat: choose a better copy (#119)",
+                         "date": "2026-12-09 17:40", "url": "https://example.invalid/c/a1b2c3d"}
+                data["channel"] = {"channel": "develop", "branch": "develop", "head": "9f8e7d6", "clean": True,
+                                   "develop": {"green": green, "newer": [{"sha": "f" * 40, "short": "fffffff", "state": "running"}]}}
+                data["self_update"] = {"available": True, "current": "9f8e7d6", "latest": "a1b2c3d", "latest_sha": green["sha"],
+                                       "update_ready": True, "channel": "develop", "branch": "develop"}
+                data["rows"][0] = {"container": "control-hub", "image_name": "Homelab Blueprint (develop channel)",
+                                   "current": "9f8e7d6", "latest": "a1b2c3d", "latest_sha": green["sha"],
+                                   "release_url": green["url"], "kind": "update", "kind_text": "Develop commit with passing checks",
+                                   "reason": None, "command": None, "channel": "develop",
+                                   "patch_safe": False, "one_click_allowed": False}
+            return jsonify(data)
 
         cls.app.view_functions["updates.api_get_updates"] = mock_updates_status
 
@@ -1594,6 +1610,44 @@ class TestControlHubUiAccessibility(unittest.TestCase):
                 self.assertEqual(console_errors, [])
             finally:
                 context.close()
+
+    def test_update_channel_develop_accessible(self) -> None:
+        """Hub roadmap item 6: Stable/Develop channel on the Updates card, and a develop update asks first."""
+        type(self).updates_channel = "develop"
+        try:
+            for width, height in ((1366, 900), (360, 800)):
+                context, page, console_errors, page_errors, _ = self._new_authenticated_page(width, height, "#/apps")
+                try:
+                    page.wait_for_selector("#updates-channel:not([hidden])", timeout=8000)
+                    page.wait_for_selector('button[aria-label="Update Homelab Blueprint to develop a1b2c3d"]', timeout=8000)
+                    self.assertEqual(page.get_attribute('#updates-channel [data-channel="develop"]', "aria-pressed"), "true")
+                    note = page.inner_text("#updates-channel-note")
+                    for text in ("whose GitHub Actions checks all passed", "a1b2c3d: feat: choose a better copy (#119)",
+                                 "1 newer still being checked", "running 9f8e7d6 (on branch develop)"):
+                        self.assertIn(text, note)
+                    page.locator("#updates-panel").scroll_into_view_if_needed()
+                    self._assert_layout_and_touch_targets(page, width, f"apps-update-channel@{width}")
+                    page.evaluate("window.scrollTo(0, 0)")
+                    self._assert_axe_wcag_aa(page, f"dark:apps-update-channel@{width}x{height}")
+                    page.click('button[aria-label="Update Homelab Blueprint to develop a1b2c3d"]')
+                    page.wait_for_selector("#confirm-action-modal:not([hidden])", timeout=5000)
+                    modal = page.inner_text("#confirm-action-modal")
+                    self.assertIn("develop a1b2c3d", modal)
+                    self.assertIn("puts the old checkout back", modal)
+                    self.assertNotIn("moves it off that branch", modal)
+                    self._assert_axe_wcag_aa(page, f"dark:apps-update-channel-confirm@{width}x{height}")
+                    page.keyboard.press("Escape")
+                    page.click("#btn-theme-toggle")
+                    page.wait_for_function("() => document.documentElement.dataset.theme === 'light'")
+                    page.wait_for_timeout(600)
+                    page.evaluate("window.scrollTo(0, 0)")
+                    self._assert_axe_wcag_aa(page, f"light:apps-update-channel@{width}x{height}")
+                    self.assertEqual(page_errors, [])
+                    self.assertEqual(console_errors, [])
+                finally:
+                    context.close()
+        finally:
+            type(self).updates_channel = "stable"
 
     def test_requests_and_cleanup_card_accessible(self) -> None:
         """Section 9.7: request stages, the "why isn't it downloading?" answer, and watched titles to delete."""

@@ -10,9 +10,9 @@ const API_CACHE = "hub-api-snapshot-v1";
 const SHELL_ASSETS = [
   "/",
   "/manifest.webmanifest",
-  "/css/style.css?v=51",
+  "/css/style.css?v=52",
   "/js/auth.js?v=6",
-  "/js/app.js?v=51",
+  "/js/app.js?v=52",
   "/img/icons/hub-app.svg",
   "/img/icons/ui-sprite.svg",
   "/fonts/HostGrotesk-400.woff2",

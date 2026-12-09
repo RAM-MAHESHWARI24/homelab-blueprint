@@ -115,6 +115,67 @@ class TestUpdatesCore(unittest.TestCase):
         self.assertEqual(alerts.collect_updates(rep, state), [])
 
 
+
+GREEN = [{"status": "completed", "conclusion": "success"}, {"status": "completed", "conclusion": "skipped"}]
+
+
+def _commit(sha: str, msg: str) -> dict:
+    return {"sha": sha, "html_url": f"https://example.invalid/c/{sha}",
+            "commit": {"message": f"{msg}\n\nbody", "committer": {"date": "2026-12-09T10:00:00Z"}}}
+
+
+class TestDevelopChannel(unittest.TestCase):
+    def test_checks_passed_needs_every_run_finished_and_green(self) -> None:
+        self.assertTrue(updates.checks_passed(GREEN))
+        self.assertFalse(updates.checks_passed([]))
+        self.assertFalse(updates.checks_passed(GREEN + [{"status": "in_progress", "conclusion": None}]))
+        self.assertFalse(updates.checks_passed(GREEN + [{"status": "completed", "conclusion": "failure"}]))
+
+    def test_fetch_develop_skips_running_and_failed_commits(self) -> None:
+        runs = {
+            "c" * 40: [{"status": "in_progress", "conclusion": None}],
+            "b" * 40: [{"status": "completed", "conclusion": "failure"}],
+            "a" * 40: GREEN,
+        }
+
+        def fake_get(path):
+            if "/check-runs" in path:
+                return {"check_runs": runs[path.split("/commits/")[1].split("/")[0]]}
+            return [_commit("c" * 40, "newest"), _commit("b" * 40, "broken"), _commit("a" * 40, "good one")]
+
+        got = updates.fetch_develop("o/r", get=fake_get)
+        self.assertEqual(got["green"]["sha"], "a" * 40)
+        self.assertEqual(got["green"]["message"], "good one")
+        self.assertEqual([c["state"] for c in got["newer"]], ["running", "failed"])
+
+        nothing = updates.fetch_develop("o/r", get=lambda path: {"check_runs": []} if "check-runs" in path else [_commit("d" * 40, "x")])
+        self.assertIsNone(nothing["green"])
+        self.assertIn("no commit with passing checks", nothing["error"])
+
+        def boom(path):
+            raise RuntimeError("rate limited by GitHub, try later")
+        self.assertEqual(updates.fetch_develop("o/r", get=boom), {"error": "rate limited by GitHub, try later"})
+
+    def test_develop_row_compares_running_commit_with_newest_green(self) -> None:
+        cache = {"develop": {"green": {"sha": "a" * 40, "short": "aaaaaaa", "message": "good", "url": "u", "date": "d"},
+                             "newer": [{"sha": "c" * 40, "state": "running"}]}}
+        self.assertEqual(updates.develop_row(cache, {"head": "a" * 40})["kind"], "up_to_date")
+        self.assertEqual(updates.develop_row(cache, {"head": "c" * 40})["kind"], "newer_than_release")
+        row = updates.develop_row(cache, {"head": "9" * 40})
+        self.assertEqual((row["kind"], row["latest_sha"], row["current"]), ("update", "a" * 40, "9999999"))
+        self.assertEqual(updates.develop_row(cache, {})["kind"], "unknown")
+        self.assertEqual(updates.develop_row({"develop": {"error": "HTTP 500"}}, {"head": "a" * 40})["kind"], "error")
+
+    def test_policy_keeps_channel_and_defaults_to_stable(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "policy.json"
+            self.assertEqual(updates.load_policy(path)["channel"], "stable")
+            updates.save_policy(path, {"auto_patch": True, "channel": "develop"})
+            self.assertEqual(updates.load_policy(path)["channel"], "develop")
+            updates.save_policy(path, {"channel": "nightly"})
+            self.assertEqual(updates.load_policy(path)["channel"], "stable")
+
+
 class TestUpdatesApi(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
@@ -204,6 +265,8 @@ class TestUpdatesApi(unittest.TestCase):
             called_cmds = []
 
             def fake_run(args, timeout=900):
+                if args == ["status"]:
+                    return {"ok": True, "branch": None, "head": "f" * 40}
                 called_cmds.append(args)
                 if args[0] == "app":
                     return {"ok": True, "changed": True, "container": args[1]}
@@ -237,6 +300,57 @@ class TestUpdatesApi(unittest.TestCase):
             with mock.patch.object(updates_widget, "UPDATE_HELPER", str(self.cache_path.parent / "missing-helper")):
                 self.assertEqual(self.client.post("/api/updates/apply", json={"container": "qbittorrent"}, headers=self.headers).status_code, 404)
                 self.assertEqual(self.client.post("/api/updates/self-update", json={}, headers=self.headers).status_code, 404)
+
+
+    def test_develop_channel_policy_and_self_update(self) -> None:
+        green_sha = "a" * 40
+        dev = {"green": {"sha": green_sha, "short": "aaaaaaa", "message": "good", "url": "u", "date": "d"}, "newer": []}
+        status = {"ok": True, "branch": "develop", "head": "9" * 40, "git_clean": True}
+        called = []
+
+        def fake_run(args, timeout=900):
+            if args == ["status"]:
+                return status
+            called.append(args)
+            return {"ok": True, "changed": True, "channel": "develop", "short": "aaaaaaa", "restart_scheduled": True}
+
+        with (
+            mock.patch.object(updates, "running_containers", return_value=[]),
+            mock.patch.object(updates, "fetch_latest", return_value={"error": "offline"}),
+            mock.patch.object(updates, "fetch_develop", return_value=dev) as fetch_dev,
+            mock.patch.object(updates_widget, "_run_helper", side_effect=fake_run),
+            mock.patch.dict(updates_widget._status_cache, {"at": 0.0, "data": {}}),
+        ):
+            # Develop updates are refused while the channel is stable
+            refused = self.client.post("/api/updates/self-update", json={"channel": "develop", "commit": green_sha}, headers=self.headers)
+            self.assertEqual(refused.status_code, 400)
+
+            self.assertEqual(self.client.post("/api/updates/policy", json={"channel": "beta"}, headers=self.headers).status_code, 400)
+            pol = self.client.post("/api/updates/policy", json={"channel": "develop"}, headers=self.headers)
+            self.assertEqual(pol.get_json()["policy"]["channel"], "develop")
+            fetch_dev.assert_called_once()
+
+            rep = self.client.get("/api/updates", headers=self.headers).get_json()
+            self.assertEqual(rep["channel"]["branch"], "develop")
+            self.assertEqual(rep["channel"]["develop"]["green"]["sha"], green_sha)
+            self.assertEqual(rep["rows"][0]["kind"], "update")
+            self.assertTrue(rep["self_update"]["update_ready"])
+
+            # Only the newest green commit is accepted
+            stale = self.client.post("/api/updates/self-update", json={"channel": "develop", "commit": "b" * 40}, headers=self.headers)
+            self.assertEqual(stale.status_code, 409)
+
+            ok = self.client.post("/api/updates/self-update",
+                                  json={"channel": "develop", "commit": green_sha, "allow_branch_switch": True}, headers=self.headers)
+            self.assertEqual(ok.status_code, 202)
+            for _ in range(40):
+                job = self.client.get("/api/updates/job", headers=self.headers).get_json()
+                if not job["running"]:
+                    break
+                time.sleep(0.05)
+            self.assertTrue(job["ok"])
+            self.assertIn("develop aaaaaaa", job["message"])
+            self.assertEqual(called[0], ["self-update", "--channel", "develop", "--commit", green_sha, "--allow-branch-switch"])
 
 
 if __name__ == "__main__":

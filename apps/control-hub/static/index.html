@@ -35,7 +35,7 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="css/style.css?v=51" />
+  <link rel="stylesheet" href="css/style.css?v=52" />
 </head>
 <body>
   <a href="#main-content" class="skip-link">Skip to main content</a>
@@ -631,6 +631,15 @@
                 <span id="updates-check-label">Check Releases</span>
               </button>
             </div>
+          </div>
+
+          <div class="updates-channel" id="updates-channel" hidden>
+            <span class="updates-channel-label" id="updates-channel-label">Blueprint channel</span>
+            <div class="segmented-group" role="group" aria-labelledby="updates-channel-label">
+              <button type="button" class="pill-btn" data-channel="stable" aria-pressed="true">Stable</button>
+              <button type="button" class="pill-btn" data-channel="develop" aria-pressed="false">Develop</button>
+            </div>
+            <span class="updates-channel-note" id="updates-channel-note"></span>
           </div>
 
           <div id="updates-job-banner" class="inline-callout is-info" hidden></div>
@@ -2474,6 +2483,6 @@
   </div>
 
   <script src="/js/auth.js?v=6"></script>
-  <script type="module" src="/js/app.js?v=51"></script>
+  <script type="module" src="/js/app.js?v=52"></script>
 </body>
 </html>
