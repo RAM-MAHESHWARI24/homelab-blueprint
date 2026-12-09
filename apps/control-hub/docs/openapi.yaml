@@ -413,7 +413,9 @@ paths:
             oversized}, space: {reclaimable_gb, titles, saved_gb, job_state, job_mode, inflight},
             disk_forecast}. Series rows are one per season; oversized season rows carry `key`
             (`sonarr:<series id>:<season>`), `kept` and `compact` {last_result, last_search,
-            failures, downloading}.
+            failures, downloading}. `low_bitrate` rows may carry `video_mbps` and `reason`
+            (picture bitrate under the floor for the resolution, codec and bit depth).
+            `disk_forecast` adds `free_gb`, `downloads_left_gb` and `free_after_downloads_gb`.
 
   /api/media/insights/search:
     post:

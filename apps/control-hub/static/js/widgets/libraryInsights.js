@@ -79,6 +79,21 @@ function oversizedRow(row) {
     <div class="insight-actions">${actions}</div></li>`;
 }
 
+function diskFree(fc) {
+  if (fc.free_gb === null || fc.free_gb === undefined) return "–";
+  const left = fc.downloads_left_gb;
+  return left ? `${gb(fc.free_gb)} (${gb(fc.free_after_downloads_gb)} after ${gb(left)} of downloads)` : gb(fc.free_gb);
+}
+
+function lowDetail(r) {
+  const parts = [];
+  if (r.reason) parts.push(r.reason);
+  if (r.minimum) parts.push(`${r.mb_per_min ?? "–"} MB/min, below the ${r.minimum} MB/min minimum for ${r.quality}`);
+  if (!parts.length) parts.push(`${r.mb_per_min ?? "–"} MB/min`);
+  if (r.affected && r.kind === "series") parts.push(plural(r.affected, "episode"));
+  return parts.join(" · ");
+}
+
 function issueRow(row, detail) {
   return `<li class="insight-row"><div class="insight-main"><span class="insight-title">${escapeHtml(row.title)}</span>
     <span class="doctor-note">${escapeHtml(detail)}</span></div>
@@ -147,6 +162,7 @@ function render() {
       <div><dt>Dual audio${cov.language ? ` (${escapeHtml(cov.language)})` : ""}</dt><dd>${escapeHtml(covText)}</dd></div>
       <div><dt>Space to reclaim</dt><dd>${gb(space.reclaimable_gb)}</dd></div>
       <div><dt>Saved by compact copies</dt><dd>${gb(space.saved_gb)}</dd></div>
+      <div><dt>Media disk free</dt><dd>${escapeHtml(diskFree(fc))}</dd></div>
       <div><dt>Media disk full in</dt><dd>${escapeHtml(forecast)}</dd></div>
     </dl>
     <p class="doctor-note">${cov.eligible ? escapeHtml(`${cov.with_both} of ${cov.eligible - (cov.untagged || 0)} films in another language also have ${cov.language} audio${cov.untagged ? ` (${cov.untagged} with untagged audio not counted)` : ""}. `) : ""}${space.job_state ? escapeHtml(`Compact job: ${space.job_state}${space.job_mode === "watch-only" ? " (watch-only)" : ""}.`) : ""}</p>
@@ -165,8 +181,8 @@ function render() {
       candTotal > candidates.length ? `Showing ${candidates.length} of ${candTotal}.` : ""),
     section("language", "Wrong language", wrong.length,
       wrong.map((r) => issueRow(r, `Audio: ${r.audio}; original language ${r.original || "unknown"}${r.affected ? ` · ${plural(r.affected, "episode")}` : ""}`)).join("")),
-    section("bitrate", "Low bitrate", low.length,
-      low.map((r) => issueRow(r, `${r.mb_per_min ?? "–"} MB/min${r.minimum ? `, below the ${r.minimum} MB/min minimum for ${r.quality}` : ""}${r.affected ? ` · ${plural(r.affected, "episode")}` : ""}`)).join("")),
+    section("bitrate", "Low picture quality", low.length, low.map((r) => issueRow(r, lowDetail(r))).join(""),
+      "Dark scenes break into blocks below these bitrates. 10-bit HEVC needs the least; 8-bit x264 the most. Sizes are in GB (1 GB = 1,000,000,000 bytes), as drives are labelled."),
     section("tv", "May not play on the TVs", tv.length, tv.map((r) => issueRow(r, r.reason)).join("")),
     scoreboardSection(),
   ].join("");

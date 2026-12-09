@@ -7,7 +7,9 @@ report; widgets/library_insights.py fetches the data and caches the results.
 * dual-audio coverage: films in another original language that also carry the
   household's second language, and the ones that don't (upgrade candidates);
 * wrong-language files: audio in neither the original nor the second language;
-* low-bitrate files: below the app's own minimum size for their quality;
+* low picture quality: below the app's own minimum size for their quality, or a picture
+  bitrate under the floor for its resolution, codec and bit depth (VIDEO_FLOORS_MBPS), or
+  standard definition on an HD profile;
 * files the TVs may not play: AV1, or Dolby Vision without an HDR10/HLG fallback;
 * oversized titles on the compact profile, with the space a compact copy would save
   and the compact replacement job's progress;
@@ -58,11 +60,11 @@ def audio_codes(media_info: Optional[Dict[str, Any]]) -> Set[str]:
 
 
 def runtime_minutes(media_info: Optional[Dict[str, Any]], fallback: Any = 0) -> float:
-    """``1:48:00`` (media info) else the app's runtime in minutes."""
+    """``1:48:00`` or, under an hour, ``43:15`` (media info) else the app's runtime in minutes."""
     raw = str((media_info or {}).get("runTime") or "")
     parts = raw.split(":")
-    if len(parts) == 3 and all(p.replace(".", "", 1).isdigit() for p in parts):
-        h, m, s = (float(p) for p in parts)
+    if len(parts) in (2, 3) and all(p.replace(".", "", 1).isdigit() for p in parts):
+        h, m, s = (float(p) for p in (["0"] + parts if len(parts) == 2 else parts))
         if h * 60 + m + s / 60 > 0:
             return h * 60 + m + s / 60
     try:
@@ -77,6 +79,85 @@ def mb_per_min(size_bytes: Any, minutes: float) -> Optional[float]:
     except (TypeError, ValueError):
         return None
     return size / 1e6 / minutes if minutes > 0 and size > 0 else None
+
+
+# Lowest picture bitrate (Mbps) that still looks clean on a TV, by frame width, codec family and
+# bit depth. Below it, dark scenes break into blocks and gradients band (seen live: a 720p 8-bit
+# x264 encode at 0.9 Mbps). Checked against the live library: the floors flag that file and
+# 0.5 Mbps 720p sitcom encodes, and leave 1.0-1.5 Mbps 10-bit HEVC 1080p alone (10-bit is what keeps gradients from banding).
+VIDEO_FLOORS_MBPS: Dict[str, Dict[str, float]] = {
+    "1080p": {"hevc10": 1.0, "hevc8": 1.6, "avc": 2.0, "old": 3.0},
+    "720p": {"hevc10": 0.8, "hevc8": 1.0, "avc": 1.5, "old": 2.0},
+}
+HD_WIDTH = {"1080p": 1800, "720p": 1200}   # width, because scope films are cropped in height
+
+
+def codec_family(media_info: Optional[Dict[str, Any]]) -> str:
+    codec = str((media_info or {}).get("videoCodec") or "").lower().replace(".", "").replace("-", "")
+    try:
+        depth = int((media_info or {}).get("videoBitDepth") or 8)
+    except (TypeError, ValueError):
+        depth = 8
+    if codec in ("x265", "h265", "hevc", "av1", "vp9"):
+        return "hevc10" if depth >= 10 else "hevc8"
+    if codec in ("x264", "h264", "avc"):
+        return "avc"
+    return "old" if codec else ""
+
+
+def frame_width(media_info: Optional[Dict[str, Any]]) -> int:
+    m = re.match(r"^\s*(\d+)\s*x\s*\d+", str((media_info or {}).get("resolution") or ""))
+    return int(m.group(1)) if m else 0
+
+
+def video_mbps(media_info: Optional[Dict[str, Any]], size_bytes: Any, minutes: float) -> Optional[float]:
+    """The picture's bitrate: media info's own figure when it has one (usually 0 for MKV),
+    else the file's average bitrate minus its audio tracks."""
+    mi = media_info or {}
+    try:
+        own = float(mi.get("videoBitrate") or 0)
+    except (TypeError, ValueError):
+        own = 0.0
+    if own > 0:
+        return own / 1e6
+    try:
+        size = float(size_bytes or 0)
+        audio = float(mi.get("audioBitrate") or 0) * max(int(mi.get("audioStreamCount") or 1), 1)
+    except (TypeError, ValueError):
+        return None
+    if size <= 0 or minutes <= 0:
+        return None
+    total = size * 8 / (minutes * 60)
+    return max(total - audio, 0.0) / 1e6
+
+
+def _codec_label(family: str, media_info: Dict[str, Any]) -> str:
+    codec = str(media_info.get("videoCodec") or "?")
+    return f"{codec} {'10' if family == 'hevc10' else '8'}-bit" if family in ("hevc10", "hevc8", "avc") else codec
+
+
+def picture_issue(media_info: Optional[Dict[str, Any]], size_bytes: Any, minutes: float,
+                  profile: str = "", rate: Optional[float] = None) -> Optional[Dict[str, Any]]:
+    """Why the picture will look poor, or None. A file in standard definition counts only
+    on an HD profile; a file without media info is never flagged. ``rate`` overrides the
+    file's own bitrate (a season is judged on its average: CRF encodes vary by episode)."""
+    mi = media_info or {}
+    width, family = frame_width(mi), codec_family(mi)
+    if not width or not family:
+        return None
+    if rate is None:
+        rate = video_mbps(mi, size_bytes, minutes)
+    tier = "1080p" if width >= HD_WIDTH["1080p"] else ("720p" if width >= HD_WIDTH["720p"] else "")
+    if not tier:
+        if re.search(r"(1080|720|2160)p", profile or ""):
+            return {"video_mbps": round(rate, 1) if rate is not None else None, "floor": None,
+                    "reason": f"standard definition ({mi.get('resolution')}) on the {profile} profile"}
+        return None
+    floor = VIDEO_FLOORS_MBPS[tier][family]
+    if rate is None or rate >= floor:
+        return None
+    return {"video_mbps": round(rate, 1), "floor": floor,
+            "reason": f"{tier} {_codec_label(family, mi)} at about {rate:.1f} Mbps; clean needs {floor} Mbps or more"}
 
 
 def tv_incompatible(media_info: Optional[Dict[str, Any]]) -> str:
@@ -141,8 +222,11 @@ def analyze_movies(movies: Iterable[Dict[str, Any]], min_mb: Dict[str, float], p
         if _language_issue(codes, original, second):
             wrong.append(dict(base, original=original_name))
         floor = float(min_mb.get(_quality_name(f)) or 0)
-        if rate is not None and floor and rate < floor:
-            low.append(dict(base, quality=_quality_name(f), minimum=floor))
+        below_min = bool(rate is not None and floor and rate < floor)
+        picture = picture_issue(mi, f.get("size"), minutes, base["profile"])
+        if below_min or picture:
+            low.append(dict(base, quality=_quality_name(f), minimum=floor if below_min else None,
+                            video_mbps=(picture or {}).get("video_mbps"), reason=(picture or {}).get("reason")))
         why = tv_incompatible(mi)
         if why:
             incompatible.append(dict(base, reason=why))
@@ -186,7 +270,7 @@ def analyze_series(series: Iterable[Dict[str, Any]], files_by_series: Dict[int, 
         for f in files:
             season = int(f.get("seasonNumber") or 0)
             agg = seasons.setdefault(season, {"size": 0.0, "minutes": 0.0, "wrong": 0, "low": 0, "incompatible": set(),
-                                              "episodes": 0, "audio": set()})
+                                              "episodes": 0, "audio": set(), "looks": {}, "vbits": 0.0, "vmin": 0.0})
             mi = f.get("mediaInfo") or {}
             minutes = runtime_minutes(mi, s.get("runtime"))
             agg["episodes"] += 1
@@ -198,6 +282,13 @@ def analyze_series(series: Iterable[Dict[str, Any]], files_by_series: Dict[int, 
             rate = mb_per_min(f.get("size"), minutes)
             floor = float(min_mb.get(_quality_name(f)) or 0)
             agg["low"] += bool(rate is not None and floor and rate < floor)
+            look = (frame_width(mi), codec_family(mi))
+            if all(look):
+                agg["looks"].setdefault(look, [0, mi])[0] += 1
+            vr = video_mbps(mi, f.get("size"), minutes)
+            if vr is not None and minutes > 0:
+                agg["vbits"] += vr * minutes
+                agg["vmin"] += minutes
             why = tv_incompatible(mi)
             if why:
                 agg["incompatible"].add(why)
@@ -210,8 +301,14 @@ def analyze_series(series: Iterable[Dict[str, Any]], files_by_series: Dict[int, 
                     "mb_per_min": round(rate, 1) if rate else None}
             if agg["wrong"]:
                 wrong.append(dict(base, affected=agg["wrong"], original=original_name))
-            if agg["low"]:
-                low.append(dict(base, affected=agg["low"]))
+            # The picture is judged per season, on its average and its most common encode.
+            vmbps = agg["vbits"] / agg["vmin"] if agg["vmin"] else None
+            looks = sorted(agg["looks"].values(), key=lambda x: -x[0])
+            picture = picture_issue(looks[0][1], 0, 0, base["profile"], rate=vmbps) if looks and vmbps is not None else None
+            if agg["low"] or picture:
+                low.append(dict(base, affected=agg["episodes"] if picture else agg["low"],
+                                video_mbps=round(vmbps, 1) if vmbps is not None else None,
+                                reason=(picture or {}).get("reason")))
             if agg["incompatible"]:
                 incompatible.append(dict(base, reason=", ".join(sorted(agg["incompatible"]))))
             if on_compact and rate and rate > TV_OVERSIZED_MB_MIN:
@@ -236,6 +333,23 @@ def _iso(ts: Any) -> Optional[str]:
         return datetime.fromtimestamp(float(ts), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if ts else None
     except (TypeError, ValueError, OSError):
         return None
+
+
+def downloads_left_bytes(queues: Iterable[Iterable[Dict[str, Any]]]) -> float:
+    """What the downloads still in the apps' queues will write. Sonarr lists a season pack once
+    per episode, each row with the whole download's size, so each download id counts once."""
+    seen: Dict[str, float] = {}
+    for records in queues:
+        for q in records or []:
+            if not isinstance(q, dict):
+                continue
+            did = str(q.get("downloadId") or q.get("id") or "")
+            try:
+                left = max(float(q.get("sizeleft") or 0), 0.0)
+            except (TypeError, ValueError):
+                left = 0.0
+            seen[did] = max(seen.get(did, 0.0), left)
+    return sum(seen.values())
 
 
 def space_summary(movies: Dict[str, Any], series: Dict[str, Any], compact_status: Optional[Dict[str, Any]]) -> Dict[str, Any]:

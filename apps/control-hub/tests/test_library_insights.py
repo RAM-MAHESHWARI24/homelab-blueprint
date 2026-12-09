@@ -148,6 +148,70 @@ class TestSeries(unittest.TestCase):
         self.assertEqual([(r["title"], r["reason"]) for r in out["tv_incompatible"]], [("Succession S01", "AV1")])
 
 
+class TestPictureQuality(unittest.TestCase):
+    """Bitrate floors by width, codec and bit depth. Figures from the live library (2026-12-08):
+    the 720p 8-bit x264 Khauf encode at 0.9 Mbps showed blocky dark scenes; 10-bit HEVC 1080p
+    at 1.1-1.5 Mbps looked fine to the owner."""
+
+    @staticmethod
+    def mi(res, codec, depth=8, run="45:00", abr=0, streams=1):
+        return {"resolution": res, "videoCodec": codec, "videoBitDepth": depth, "runTime": run,
+                "audioBitrate": abr, "audioStreamCount": streams}
+
+    def test_runtime_under_an_hour_is_minutes_and_seconds(self):
+        self.assertAlmostEqual(li.runtime_minutes({"runTime": "43:15"}, 99), 43.25)
+
+    def test_video_bitrate_subtracts_every_audio_track(self):
+        # 0.5 GB over 45 min = 1.48 Mbps; two 192 kbps tracks leave about 1.1
+        rate = li.video_mbps(self.mi("1920x1080", "x265", abr=192_000, streams=2), 0.5 * GB, 45)
+        self.assertAlmostEqual(rate, 1.1, places=1)
+        self.assertEqual(li.video_mbps({"videoBitrate": 3_000_000}, 0, 0), 3.0)
+
+    def test_low_8bit_720p_x264_is_flagged_with_a_reason(self):
+        issue = li.picture_issue(self.mi("1280x544", "x264"), 0.37 * GB, 43.25)
+        self.assertIsNotNone(issue)
+        self.assertIn("720p x264 8-bit", issue["reason"])
+        self.assertEqual(issue["floor"], 1.5)
+
+    def test_10bit_hevc_needs_less_than_8bit(self):
+        ten = li.picture_issue(self.mi("1920x1080", "x265", 10), 0.5 * GB, 45)    # ~1.5 Mbps
+        eight = li.picture_issue(self.mi("1920x1080", "x265", 8), 0.5 * GB, 45)
+        self.assertIsNone(ten)
+        self.assertIsNotNone(eight)
+
+    def test_scope_film_counts_as_1080p_by_width(self):
+        self.assertIsNone(li.picture_issue(self.mi("1920x800", "x265", 10, run="2:00:00"), 2.0 * GB, 120))
+
+    def test_standard_definition_only_on_an_hd_profile(self):
+        sd = self.mi("720x416", "XviD")
+        self.assertIn("standard definition", li.picture_issue(sd, 0.3 * GB, 30, "1080p Compact")["reason"])
+        self.assertIsNone(li.picture_issue(sd, 0.3 * GB, 30, "Any"))
+
+    def test_no_media_info_is_never_flagged(self):
+        self.assertIsNone(li.picture_issue({}, 0.1 * GB, 45))
+
+    def test_season_is_judged_on_its_average(self):
+        """A CRF encode varies by episode: one quiet episode below the floor is not a problem."""
+        files = [dict(ep(1, 0.6, 45, codec="x265"), mediaInfo=dict(self.mi("1920x1080", "x265", 8)))
+                 for _ in range(7)]
+        files.append(dict(ep(1, 0.3, 45, codec="x265"), mediaInfo=dict(self.mi("1920x1080", "x265", 8))))
+        out = li.analyze_series([{"id": 1, "title": "Show", "qualityProfileId": 1, "runtime": 45}], {1: files},
+                                {}, PROFILES, set())
+        self.assertEqual(out["low_bitrate"], [])
+        thin = [dict(ep(1, 0.1, 22, codec="h265"), mediaInfo=dict(self.mi("1280x720", "h265", 8, run="22:00")))
+                for _ in range(4)]
+        out = li.analyze_series([{"id": 2, "title": "Sitcom", "qualityProfileId": 1, "runtime": 22}], {2: thin},
+                                {}, PROFILES, set())
+        (row,) = out["low_bitrate"]
+        self.assertEqual(row["affected"], 4)
+        self.assertIn("720p h265 8-bit", row["reason"])
+
+    def test_downloads_left_counts_a_pack_once(self):
+        sonarr = [{"downloadId": "A", "sizeleft": 7e9}] * 10 + [{"downloadId": "B", "sizeleft": 1e9}]
+        radarr = [{"downloadId": "C", "sizeleft": 2e9}, {"downloadId": "D", "sizeleft": None}]
+        self.assertEqual(li.downloads_left_bytes([sonarr, radarr]), 10e9)
+
+
 class TestScoreboard(unittest.TestCase):
     def grabs(self, indexer, n, imported=0, queued=0, hours=1.0, prefix=None):
         prefix = prefix or indexer[:3].upper()

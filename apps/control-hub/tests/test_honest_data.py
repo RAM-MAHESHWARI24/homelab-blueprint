@@ -229,12 +229,12 @@ class TestHonestData(_IsolatedEnvMixin, unittest.TestCase):
             "completed_at": recent_end,
             "last_good_at": recent_end,
             "dump_file": "immich_db_20261121.sql.gz",
-            "dump_bytes": 10 * 1024 * 1024,
+            "dump_bytes": 10 * 10**6,
             "remote": "gdrive:immich-backup",
             "gdrive": {
-                "total_bytes": 200 * (1024**3),
-                "used_bytes": 50 * (1024**3),
-                "free_bytes": 150 * (1024**3),
+                "total_bytes": 200 * 10**9,
+                "used_bytes": 50 * 10**9,
+                "free_bytes": 150 * 10**9,
             },
         }
         status_path.write_text(json.dumps(status_payload), encoding="utf-8")
@@ -442,7 +442,7 @@ class TestHonestData(_IsolatedEnvMixin, unittest.TestCase):
             "tmpfs /run tmpfs rw 0 0\n",
             encoding="utf-8",
         )
-        Usage = type("Usage", (), {"total": 500 * 1024**3, "used": 200 * 1024**3, "free": 300 * 1024**3})
+        Usage = type("Usage", (), {"total": 500 * 10**9, "used": 200 * 10**9, "free": 300 * 10**9})
         dev_ids = {"/": 1, "/mnt/hdd": 2, "/mnt/raid": 3}
 
         orig_stat = os.stat

@@ -225,7 +225,7 @@ def _measure_all(
     any_partial = media_partial or photos_partial or appdata_partial
 
     def to_gb(b: Optional[int]) -> Optional[float]:
-        return round(b / (1024**3), 2) if b is not None else None
+        return round(b / 1e9, 2) if b is not None else None
 
     reasons = []
     if media_err:
@@ -505,7 +505,7 @@ def compute_fill_forecast(
 
     delta_bytes = float(current_used_bytes) - float(earliest["used_bytes"])
     daily_bytes = delta_bytes / days_elapsed
-    daily_gb = round(daily_bytes / (1024**3), 2)
+    daily_gb = round(daily_bytes / 1e9, 2)
     window_days = max(1, int(round(days_elapsed)))
 
     if daily_bytes <= 1024 * 1024:  # <= ~1 MB/day treated as stable
