@@ -2245,6 +2245,29 @@ td.ledger-cell-group {
   min-height: 44px;
 }
 
+/* Choose a better copy: the ranked candidates open under their row, full width */
+.better-copy {
+  flex: 1 1 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-xs);
+  padding: var(--space-xs) 0 var(--space-xs) var(--space-sm);
+  border-left: 2px solid var(--color-rule);
+}
+
+.better-copy > ol {
+  align-self: stretch;
+}
+
+.better-state.is-failed {
+  color: var(--danger-text);
+}
+
+.better-state.is-done {
+  color: var(--success-text);
+}
+
 /* Release profiles card (media pipeline plan 9.3) */
 .profiles-list {
   display: flex;

@@ -4,8 +4,10 @@
  * (the hub caches both for 30 minutes). Shows dual-audio coverage, space a compact copy
  * would free, the compact job's progress, files in the wrong language, starved encodes,
  * files the TVs may not play, the disk forecast, and each indexer's track record.
- * Actions: search for a better copy, find a compact version now, never / allow compact,
- * and apply a suggested Prowlarr priority (after a confirmation).
+ * Actions: search for a better copy, choose a better copy (ranked candidates from the app's own
+ * search; the Download Doctor grabs, imports and checks the one chosen), find a compact version
+ * now, never / allow compact, Retry a blocklisted release, and apply a suggested Prowlarr
+ * priority (after a confirmation).
  */
 
 import { $, confirmAction, setCardSummary } from "../shared/dom.js";
@@ -23,7 +25,11 @@ let inFlight = false;
 let lastKey = "";
 let insights = null;
 let board = null;
+let blocklist = null;
+let betterStatus = {};
 const openSections = new Set();
+const results = new Map();     // request key -> ranked candidates from the last search
+const searching = new Set();
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const gb = (v) => (typeof v === "number" ? `${v.toFixed(1)} GB` : "–");
@@ -39,6 +45,57 @@ function both(key) {
   const m = (insights?.movies || {})[key] || [];
   const s = (insights?.series || {})[key] || [];
   return [...m, ...s];
+}
+
+const keyOf = (row) => (row.kind === "movie" ? `radarr:${row.id}` : `sonarr:${row.id}:${row.season}`);
+
+function chooseButton(row) {
+  const busy = searching.has(keyOf(row));
+  return `<button type="button" class="btn-secondary btn-insight" data-insight="choose" data-kind="${escapeHtml(row.kind)}"
+    data-id="${escapeHtml(row.id)}" ${row.season !== undefined ? `data-season="${escapeHtml(row.season)}"` : ""}
+    data-title="${escapeHtml(row.title)}" aria-label="${escapeHtml(`Choose a better copy: ${row.title}`)}"
+    ${busy ? 'disabled aria-busy="true"' : ""}>${busy ? "Searching…" : "Choose a better copy"}</button>`;
+}
+
+const STATE_LABEL = { waiting: "Waiting for the Download Doctor", working: "Downloading", done: "Done", failed: "Failed", note: "" };
+
+function chosenLine(key, release = null) {
+  const s = betterStatus[key];
+  if (!s || (release && s.release !== release)) return "";
+  const label = STATE_LABEL[s.state] || "";
+  const text = release ? `Retry: ${label ? `${label}. ` : ""}${s.detail || ""}`
+    : `Chosen copy ${s.release || ""}: ${label ? `${label}. ` : ""}${s.state === "waiting" ? "" : s.detail || ""}`;
+  return `<p class="doctor-note better-state is-${escapeHtml(s.state)}">${escapeHtml(text)}</p>`;
+}
+
+function candidateFacts(c, language) {
+  const parts = [`${c.tier} ${c.codec}`, `${c.size_gb.toFixed(1)} GB (${c.gb_per_hour ?? "–"} GB/h)`, plural(c.seeders, "seeder")];
+  if (c.has_language && language) parts.push(`${language} audio`);
+  return parts.join(" · ");
+}
+
+function nowFacts(now) {
+  if (!now) return "Nothing on disk yet.";
+  const rate = now.video_mbps === null || now.video_mbps === undefined ? "" : ` · picture about ${now.video_mbps.toFixed(1)} Mbps`;
+  return `Now: ${now.resolution || "?"} ${now.codec}${rate} · ${now.size_gb.toFixed(1)} GB (${now.gb_per_hour} GB/h).`;
+}
+
+function candidatesBlock(row) {
+  const key = keyOf(row);
+  const d = results.get(key);
+  if (!d) return "";
+  const items = d.candidates.map((c) => `<li class="insight-row better-row"><div class="insight-main">
+      <span class="insight-title">${c.best ? '<span class="badge badge-status-synced">Best value</span> ' : ""}${escapeHtml(c.title)}</span>
+      <span class="doctor-note font-mono">${escapeHtml(candidateFacts(c, d.language))}</span>
+      ${c.notes.length ? `<span class="doctor-note">${escapeHtml(c.notes.join(" · "))}</span>` : ""}</div>
+      <div class="insight-actions">${c.choosable ? `<button type="button" class="btn-secondary btn-insight" data-insight="use"
+        data-key="${escapeHtml(key)}" data-token="${escapeHtml(c.token)}" data-title="${escapeHtml(d.title)}"
+        data-release="${escapeHtml(c.title)}" aria-label="${escapeHtml(`Use this copy for ${d.title}: ${c.title}`)}">Use this copy</button>` : ""}</div></li>`).join("");
+  return `<div class="better-copy" role="group" aria-label="${escapeHtml(`Copies of ${d.title}`)}">
+    <p class="doctor-note">${escapeHtml(nowFacts(d.now))} ${escapeHtml(`${d.searched} results; ${d.total} hold the whole ${row.kind === "movie" ? "film" : "season"}${d.total > d.candidates.length ? `, best ${d.candidates.length} shown` : ""}. Ranked by a clean picture, ${d.language ? `${d.language} audio, ` : ""}seeders, then the smallest size per hour.`)}</p>
+    ${items ? `<ol class="profiles-list insight-list">${items}</ol>` : '<p class="doctor-note">No release holds it.</p>'}
+    <button type="button" class="btn-secondary btn-insight" data-insight="hide" data-key="${escapeHtml(key)}"
+      aria-label="${escapeHtml(`Hide the copies of ${d.title}`)}">Hide copies</button></div>`;
 }
 
 function searchButton(row, label = "Search for a better copy") {
@@ -75,8 +132,8 @@ function oversizedRow(row) {
   const progress = row.kind === "series" ? `<p class="doctor-note">${escapeHtml(compactProgress(row))}</p>`
     : `<p class="doctor-note">${row.kept ? "Tagged keep in Radarr" : "Radarr replaces it when a compact HEVC release scores higher"}</p>`;
   return `<li class="insight-row"><div class="insight-main"><span class="insight-title">${escapeHtml(row.title)}</span>
-    <span class="doctor-note font-mono">${escapeHtml(facts)}</span>${progress}</div>
-    <div class="insight-actions">${actions}</div></li>`;
+    <span class="doctor-note font-mono">${escapeHtml(facts)}</span>${progress}${chosenLine(keyOf(row))}</div>
+    <div class="insight-actions">${actions}${chooseButton(row)}</div>${candidatesBlock(row)}</li>`;
 }
 
 function diskFree(fc) {
@@ -96,8 +153,24 @@ function lowDetail(r) {
 
 function issueRow(row, detail) {
   return `<li class="insight-row"><div class="insight-main"><span class="insight-title">${escapeHtml(row.title)}</span>
-    <span class="doctor-note">${escapeHtml(detail)}</span></div>
-    <div class="insight-actions">${searchButton(row)}</div></li>`;
+    <span class="doctor-note">${escapeHtml(detail)}</span>${chosenLine(keyOf(row))}</div>
+    <div class="insight-actions">${searchButton(row)}${chooseButton(row)}</div>${candidatesBlock(row)}</li>`;
+}
+
+function blocklistSection() {
+  if (!blocklist || !blocklist.configured) return "";
+  const items = blocklist.items || [];
+  const rows = items.map((r) => `<li class="insight-row"><div class="insight-main">
+      <span class="insight-title">${escapeHtml(r.title)}</span>
+      <span class="doctor-note font-mono">${escapeHtml(r.release)}</span>
+      <span class="doctor-note">${escapeHtml([r.message, dateLabel(r.date), r.indexer].filter(Boolean).join(" · "))}</span>
+      ${chosenLine(r.key, r.release)}</div>
+      <div class="insight-actions"><button type="button" class="btn-secondary btn-insight" data-insight="retry"
+        data-app="${escapeHtml(r.app)}" data-id="${escapeHtml(r.id)}" data-title="${escapeHtml(r.title)}" data-release="${escapeHtml(r.release)}"
+        aria-label="${escapeHtml(`Retry ${r.release}`)}">Retry</button></div></li>`).join("");
+  const errors = (blocklist.errors || []).map((e) => `<div class="inline-callout is-warning">${escapeHtml(e)}</div>`).join("");
+  return section("blocklist", "Blocklist", items.length, rows,
+    "Releases Radarr and Sonarr will not grab again, newest first. Retry removes the entry; the Download Doctor then grabs that release, imports it and checks the files.") + errors;
 }
 
 function section(id, title, count, inner, note = "") {
@@ -143,7 +216,7 @@ function scoreboardSection() {
 
 function render() {
   if (!panel || !body || !lists) return;
-  const key = JSON.stringify([insights, board, [...openSections]]);
+  const key = JSON.stringify([insights, board, blocklist, betterStatus, [...results], [...searching], [...openSections]]);
   if (key === lastKey) return;
   lastKey = key;
   if (!insights || !insights.configured) {
@@ -184,6 +257,7 @@ function render() {
     section("bitrate", "Low picture quality", low.length, low.map((r) => issueRow(r, lowDetail(r))).join(""),
       "Dark scenes break into blocks below these bitrates. 10-bit HEVC needs the least; 8-bit x264 the most. Sizes are in GB (1 GB = 1,000,000,000 bytes), as drives are labelled."),
     section("tv", "May not play on the TVs", tv.length, tv.map((r) => issueRow(r, r.reason)).join("")),
+    blocklistSection(),
     scoreboardSection(),
   ].join("");
   setCardSummary("library-insights-panel",
@@ -196,12 +270,16 @@ export async function fetchLibraryInsights(force = false, refresh = false) {
   if (inFlight) return true;
   inFlight = true;
   try {
-    const [a, b] = await Promise.allSettled([
+    const [a, b, c, d] = await Promise.allSettled([
       fetch(refresh ? `${ENDPOINTS.mediaInsights}?refresh=1` : ENDPOINTS.mediaInsights),
       fetch(ENDPOINTS.mediaIndexerScoreboard),
+      fetch(refresh ? `${ENDPOINTS.mediaBlocklist}?refresh=1` : ENDPOINTS.mediaBlocklist),
+      fetch(ENDPOINTS.mediaBetterStatus),
     ]);
     if (a.status === "fulfilled" && a.value.ok) insights = await a.value.json();
     if (b.status === "fulfilled" && b.value.ok) board = await b.value.json();
+    if (c.status === "fulfilled" && c.value.ok) blocklist = await c.value.json();
+    if (d.status === "fulfilled" && d.value.ok) betterStatus = (await d.value.json()).items || {};
     render();
     return true;
   } catch (_) {
@@ -229,9 +307,66 @@ async function post(url, payload, btn) {
   }
 }
 
+async function chooseAction(btn) {
+  const kind = btn.dataset.insight;
+  const title = btn.dataset.title || "";
+  if (kind === "choose") {
+    const payload = { kind: btn.dataset.kind, id: Number(btn.dataset.id) };
+    if (btn.dataset.season !== undefined) payload.season = Number(btn.dataset.season);
+    const key = payload.kind === "movie" ? `radarr:${payload.id}` : `sonarr:${payload.id}:${payload.season}`;
+    searching.add(key);
+    render();
+    showToast("Searching", `Asking every indexer for ${title}. This can take a few minutes; nothing is downloaded.`, "info");
+    const data = await post(ENDPOINTS.mediaBetterSearch, payload, null);
+    searching.delete(key);
+    if (data) results.set(key, data);
+    render();
+    return;
+  }
+  if (kind === "hide") {
+    results.delete(btn.dataset.key);
+    render();
+    return;
+  }
+  if (kind === "use") {
+    const ok = await confirmAction({
+      title: `Replace ${title} with this copy?`,
+      message: `${btn.dataset.release}. The Download Doctor grabs it on its next run (within the hour), imports it over the current file and checks it. The old file goes to the recycle bin for 7 days.`,
+      confirmLabel: "Use this copy",
+      triggerEl: btn,
+    });
+    if (!ok) return;
+    const data = await post(ENDPOINTS.mediaBetterChoose, { key: btn.dataset.key, token: btn.dataset.token }, btn);
+    if (data) {
+      showToast("Chosen", data.message, "success");
+      results.delete(btn.dataset.key);
+      fetchLibraryInsights(true);
+    }
+    return;
+  }
+  if (kind === "retry") {
+    const ok = await confirmAction({
+      title: `Retry this release for ${title}?`,
+      message: `${btn.dataset.release}. The blocklist entry is removed, and on its next run (within the hour) the Download Doctor grabs the release, imports it and checks the files.`,
+      confirmLabel: "Retry",
+      triggerEl: btn,
+    });
+    if (!ok) return;
+    const data = await post(ENDPOINTS.mediaBlocklistRetry, { app: btn.dataset.app, id: Number(btn.dataset.id) }, btn);
+    if (data) {
+      showToast("Retry saved", data.message, "success");
+      fetchLibraryInsights(true, true);
+    }
+  }
+}
+
 async function onAction(btn) {
   const kind = btn.dataset.insight;
   const title = btn.dataset.title || "";
+  if (["choose", "hide", "use", "retry"].includes(kind)) {
+    await chooseAction(btn);
+    return;
+  }
   if (kind === "search") {
     const payload = { kind: btn.dataset.kind, id: Number(btn.dataset.id) };
     if (btn.dataset.season !== undefined) payload.season = Number(btn.dataset.season);

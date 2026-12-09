@@ -447,6 +447,51 @@ class TestControlHubUiAccessibility(unittest.TestCase):
 
         cls.app.view_functions["library_insights.get_insights"] = mock_insights
         cls.app.view_functions["library_insights.get_scoreboard"] = mock_scoreboard
+
+        def mock_better_search():
+            from flask import jsonify
+            cand = {"tier": "1080p", "resolution": 1080, "family": "hevc10", "floor": 1.0, "has_language": False,
+                    "app_says": [], "blocked": None, "choosable": True, "indexer": "The Pirate Bay (Prowlarr)"}
+            return jsonify({
+                "success": True, "key": "sonarr:5:5", "title": "Friends S05", "language": "Hindi", "searched": 383, "total": 3,
+                "now": {"size_gb": 1.8, "gb_per_hour": 0.2, "video_mbps": 0.5, "codec": "x265", "resolution": "1280x720",
+                        "has_language": False},
+                "candidates": [
+                    dict(cand, title="Friends (1994) S05 (1080p BluRay x265 HEVC 10bit AAC 5.1 Joy)", codec="HEVC 10-bit",
+                         size_gb=6.5, gb_per_hour=0.74, video_mbps=1.6, clean=True, seeders=428, token="t1", best=True,
+                         notes=["picture about 1.6 Mbps; clean needs 1.0"]),
+                    dict(cand, title="Friends.S05.1080p.BluRay.x265", codec="HEVC 8-bit", size_gb=9.1, gb_per_hour=1.03,
+                         video_mbps=2.4, clean=True, seeders=28, token="t2",
+                         notes=["picture about 2.4 Mbps; clean needs 1.6", "the app says: 9.1 GB is larger than maximum allowed 8.0 GB"]),
+                    dict(cand, title="Friends S01-S10 (1080p BluRay x265 HEVC 10bit)", codec="HEVC 10-bit", size_gb=170.0,
+                         gb_per_hour=1.93, video_mbps=4.0, clean=True, seeders=260, token="t3", blocked="holds several seasons",
+                         choosable=False, notes=["Can't be chosen: holds several seasons"]),
+                ],
+            })
+
+        def mock_better_status():
+            from flask import jsonify
+            return jsonify({"mode": "active", "inflight": None, "items": {
+                "radarr:9": {"release": "A.Few.Good.Men.1992.1080p.BluRay.x265.10bit", "state": "waiting",
+                             "detail": "Waiting for the Download Doctor's next run (within the hour)"},
+                "sonarr:2:1": {"release": "Succession.S01.1080p.x265", "state": "failed",
+                               "detail": "failed: not finished within 7 days", "updated": 1796200000},
+                "radarr:88": {"release": "Goldfinger (1964) DS4K 1080p BDRip HEVC [Hindi English]", "state": "done",
+                              "detail": "replaced: 9.4 GB -> 5.1 GB"}}})
+
+        def mock_blocklist():
+            from flask import jsonify
+            return jsonify({"configured": True, "errors": [], "items": [
+                {"app": "sonarr", "id": 5, "key": "sonarr:26:2", "title": "Mr. Robot S02",
+                 "release": "Mr. Robot (2015) Season 02 S02 (1080p Bluray x265 HEVC 10bit AAC 5.1 Q22 Joy) [UTR]",
+                 "message": "Manually marked as failed", "date": "2026-12-08T16:35:02Z", "indexer": "1337x (Prowlarr)"},
+                {"app": "radarr", "id": 20, "key": "radarr:88", "title": "Goldfinger (1964)",
+                 "release": "Goldfinger (1964) DS4K 1080p BDRip HEVC [Hindi English]",
+                 "message": "Manually marked as failed", "date": "2026-11-28T19:10:04Z", "indexer": "1337x (Prowlarr)"}]})
+
+        cls.app.view_functions["better_copy.post_search"] = mock_better_search
+        cls.app.view_functions["better_copy.get_status"] = mock_better_status
+        cls.app.view_functions["better_copy.get_blocklist"] = mock_blocklist
         def mock_media_activity():
             from datetime import datetime, timedelta, timezone
 
@@ -1501,6 +1546,50 @@ class TestControlHubUiAccessibility(unittest.TestCase):
                 page.wait_for_timeout(600)
                 page.evaluate("window.scrollTo(0, 0)")  # nothing under the sticky header
                 self._assert_axe_wcag_aa(page, f"light:apps-insights@{width}x{height}")
+                self.assertEqual(page_errors, [])
+                self.assertEqual(console_errors, [])
+            finally:
+                context.close()
+
+    def test_choose_a_better_copy_and_blocklist_accessible(self) -> None:
+        """Hub roadmap items 4 and 5: ranked candidates open under their row; the blocklist has Retry."""
+        for width, height in ((1366, 900), (360, 800)):
+            context, page, console_errors, page_errors, _ = self._new_authenticated_page(width, height, "#/apps")
+            try:
+                page.wait_for_selector("#library-insights-panel:not([hidden]) .doctor-stats", timeout=8000)
+                for summary in page.query_selector_all("#insights-lists details > summary"):
+                    summary.click()
+                lists = page.inner_text("#insights-lists")
+                for text in ("Waiting for the Download Doctor", "Failed. failed: not finished within 7 days",
+                             "Blocklist (2)", "Mr. Robot S02", "Retry: Done. replaced: 9.4 GB -> 5.1 GB"):
+                    self.assertIn(text, lists)
+                page.click('button[aria-label="Choose a better copy: Friends S05"]')
+                page.wait_for_selector('[role="group"][aria-label="Copies of Friends S05"]', timeout=8000)
+                group = page.inner_text('[role="group"][aria-label="Copies of Friends S05"]')
+                for text in ("Best value", "Now: 1280x720 x265 · picture about 0.5 Mbps", "383 results; 3 hold the whole season",
+                             "6.5 GB (0.74 GB/h)", "428 seeders", "the app says: 9.1 GB is larger", "Can't be chosen: holds several seasons"):
+                    self.assertIn(text, group)
+                self.assertEqual(page.locator('[aria-label="Copies of Friends S05"] button[data-insight="use"]').count(), 2,
+                                 "the unchoosable release has no button")
+                self._assert_layout_and_touch_targets(page, width, f"apps-better-copy@{width}")
+                page.evaluate("window.scrollTo(0, 0)")
+                self._assert_axe_wcag_aa(page, f"dark:apps-better-copy@{width}x{height}")
+                page.click('button[aria-label="Use this copy for Friends S05: Friends (1994) S05 (1080p BluRay x265 HEVC 10bit AAC 5.1 Joy)"]')
+                page.wait_for_selector("#confirm-action-modal:not([hidden])", timeout=5000)
+                self.assertIn("recycle bin for 7 days", page.inner_text("#confirm-action-modal"))
+                self._assert_axe_wcag_aa(page, f"dark:apps-better-copy-confirm@{width}x{height}")
+                page.keyboard.press("Escape")
+                page.click('button[aria-label="Retry Mr. Robot (2015) Season 02 S02 (1080p Bluray x265 HEVC 10bit AAC 5.1 Q22 Joy) [UTR]"]')
+                page.wait_for_selector("#confirm-action-modal:not([hidden])", timeout=5000)
+                self.assertIn("blocklist entry is removed", page.inner_text("#confirm-action-modal"))
+                page.keyboard.press("Escape")
+                page.click('button[aria-label="Hide the copies of Friends S05"]')
+                self.assertEqual(page.locator('[aria-label="Copies of Friends S05"]').count(), 0)
+                page.click("#btn-theme-toggle")
+                page.wait_for_function("() => document.documentElement.dataset.theme === 'light'")
+                page.wait_for_timeout(600)
+                page.evaluate("window.scrollTo(0, 0)")
+                self._assert_axe_wcag_aa(page, f"light:apps-better-copy@{width}x{height}")
                 self.assertEqual(page_errors, [])
                 self.assertEqual(console_errors, [])
             finally:

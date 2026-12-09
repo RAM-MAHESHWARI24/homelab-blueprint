@@ -37,6 +37,7 @@ download_doctor_bp = Blueprint("download_doctor", __name__)
 _ID_RE = re.compile(r"^[0-9a-fA-F]{32,64}$")
 EXTEND_HOURS = 24
 _COMPACT_KEY_RE = re.compile(r"^sonarr:\d+:\d+$")
+_BETTER_KEY_RE = re.compile(r"^(sonarr:\d+:\d+|radarr:\d+)$")
 COMPACT_REQUEST_DAYS = 7
 QUEUE_TTL = 10            # seconds: the card polls every 15 s; keep Radarr/Sonarr calls rare
 PROFILES_TTL = 3600
@@ -97,7 +98,16 @@ def _hub_overrides() -> Dict[str, Any]:
                 compact_next[str(key)] = float(at)
         except (TypeError, ValueError):
             continue
-    return {"protect": protect, "extend": extend, "compact_next": compact_next}
+    # "Choose a better copy" and blocklist Retry (widgets/better_copy.py); the Doctor marks each
+    # one taken in its status, so an old request is only kept for the dashboard's sake.
+    better = {}
+    for key, req in (data.get("better_copy") or {}).items() if isinstance(data.get("better_copy"), dict) else []:
+        try:
+            if _BETTER_KEY_RE.match(str(key)) and isinstance(req, dict) and now - float(req.get("at")) < COMPACT_REQUEST_DAYS * 86400:
+                better[str(key)] = req
+        except (TypeError, ValueError):
+            continue
+    return {"protect": protect, "extend": extend, "compact_next": compact_next, "better_copy": better}
 
 
 def _all_overrides() -> Dict[str, Any]:
