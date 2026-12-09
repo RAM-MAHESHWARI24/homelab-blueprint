@@ -25,6 +25,14 @@ ordinary upgrade, which the daily sweep triggers. For TV, codec alone never upgr
   5. verifies that every episode has a new, smaller file and records the GB saved.
      Three failed candidates pause the title for 14 days.
 
+Chosen copies ("Choose a better copy" and blocklist Retry on the dashboard) take the same
+path: the hub writes the release the owner picked into its overrides file, and the next
+run takes it before its own picks, one title in flight at a time. It removes the blocklist
+entry when asked, searches again (Radarr's and Sonarr's release cache expires), finds the
+same release by info hash or title, grabs it and follows it to a verified import. Films
+work too (Radarr's ManualImport). A chosen copy need not be smaller; the check is that
+every file was replaced and the second language it promised is there.
+
 Watch-only with the rest of the Doctor for its first 7 days, and paused while a TV is
 playing from the Samba share. Standard library only.
 """
@@ -50,6 +58,7 @@ SEARCH_REPEAT = 3 * DAY
 PICK_EVERY = 6 * 3600
 MAX_FAILURES, RETRY_AFTER = 3, 14 * DAY
 INFLIGHT_LIMIT = 7 * DAY
+BETTER_KEEP = 30 * DAY             # chosen-copy results shown on the dashboard
 IMPORT_WAIT = 2 * 3600            # an import sent this long ago without new files has failed
 VIDEO_EXT = (".mkv", ".mp4", ".avi", ".m4v", ".ts", ".mov", ".wmv", ".m2ts")
 LANG_CODES = {"Hindi": "hin", "Tamil": "tam", "Telugu": "tel", "Malayalam": "mal", "Kannada": "kan", "Bengali": "ben",
@@ -178,33 +187,45 @@ class CompactJob:
         self.d, self.data_dir, self.language, self.streaming = doctor, data_dir, language, streaming
         self.disk_free = disk_free or (lambda: shutil.disk_usage(data_dir).free if data_dir else float("inf"))
         self.state = doctor.state.setdefault("compact", {})
-        for key, empty in (("inflight", None), ("titles", {}), ("saved_gb", 0.0), ("last_pick", 0)):
+        for key, empty in (("inflight", None), ("titles", {}), ("saved_gb", 0.0), ("last_pick", 0), ("better", {})):
             self.state.setdefault(key, empty)
 
     @property
     def sonarr(self) -> Any:
         return self.d.arrs.get("sonarr")
 
-    def get(self, path: str, timeout: Optional[int] = None) -> Any:
+    def arr(self, app: str) -> Any:
+        return self.d.arrs.get(app)
+
+    def get(self, path: str, timeout: Optional[int] = None, app: str = "sonarr") -> Any:
         """GET through the Doctor's client; a season search queries every indexer and can
         take minutes, so it gets a longer timeout."""
-        old = getattr(self.sonarr, "timeout", None)
+        client = self.arr(app)
+        if client is None:
+            return None
+        old = getattr(client, "timeout", None)
         if timeout and old is not None:
-            self.sonarr.timeout = timeout
+            client.timeout = timeout
         try:
-            st, data = self.sonarr.request_json(path)
+            st, data = client.request_json(path)
         finally:
             if timeout and old is not None:
-                self.sonarr.timeout = old
+                client.timeout = old
         return data if st == 200 else None
 
     def run(self) -> Dict[str, Any]:
         status: Dict[str, Any] = {"job": "compact", "mode": self.d.mode, "saved_gb": round(self.state["saved_gb"], 1)}
-        if not self.d.enabled or self.sonarr is None:
+        if not self.d.enabled or not (self.sonarr or self.arr("radarr")):
             status["state"] = "off" if not self.d.enabled else "no Sonarr"
             return status
+        chosen = self.chosen()
         if self.state["inflight"]:
             status.update(self.follow())
+        elif chosen:
+            status.update({"state": "paused: a video is playing from the share"} if self.streaming()
+                          else self.start_chosen(*chosen[0]))
+        elif self.sonarr is None:
+            status["state"] = "no Sonarr"
         elif self.d.now - self.state["last_pick"] < PICK_EVERY and not self.requested():
             status["state"] = "waiting for the next pick (every 6 hours)"
         elif self.streaming():
@@ -214,6 +235,8 @@ class CompactJob:
         status["saved_gb"] = round(self.state["saved_gb"], 1)
         status["inflight"] = (self.state["inflight"] or {}).get("title")
         status["titles"] = {k: {x: v for x, v in t.items() if x != "key"} for k, t in self.state["titles"].items()}
+        self.state["better"] = {k: v for k, v in self.state["better"].items() if self.d.now - v.get("updated", 0) < BETTER_KEEP}
+        status["better"] = self.state["better"]
         return status
 
     # --------------------------------------------------------------- pick + grab
@@ -302,12 +325,120 @@ class CompactJob:
         self.d.audit(dict(base, action="compact_grab", kind=plan["kind"], new_gb=round(size / GB, 1), detail=detail))
         return {"state": f"{t['title']}: downloading {plan['kind']} ({round(size / GB, 1)} GB)"}
 
+    # ------------------------------------------------------------- chosen copies
+    def chosen(self) -> List[Tuple[str, Dict[str, Any]]]:
+        """Chosen copies not yet taken, oldest first. One taken is marked with its request
+        time, so asking again (a newer time) runs it again."""
+        overrides = getattr(self.d, "overrides", None) or {}
+        done = self.state["better"]
+        todo = [(k, r) for k, r in (overrides.get("better_copy") or {}).items()
+                if r["at"] > done.get(k, {}).get("taken", 0) and self.arr(k.split(":")[0]) is not None]
+        return sorted(todo, key=lambda kr: kr[1]["at"])
+
+    def target(self, key: str) -> Optional[Dict[str, Any]]:
+        """What a chosen copy replaces: the files on disk (episode number -> file; 0 for a film),
+        the entity for the title check, and the search that finds the release again."""
+        parts = key.split(":")
+        if parts[0] == "radarr":
+            movie = self.get(f"/api/v3/movie/{parts[1]}", app="radarr")
+            if not isinstance(movie, dict):
+                return None
+            files = self.files_for({"app": "radarr", "movie_id": movie["id"]})
+            return {"app": "radarr", "entity": movie, "movie_id": movie["id"], "files": files,
+                    "title": f"{movie.get('title')} ({movie.get('year')})", "search": f"/api/v3/release?movieId={movie['id']}"}
+        series = next((s for s in self.get("/api/v3/series") or [] if str(s.get("id")) == parts[1]), None)
+        if series is None:
+            return None
+        season = int(parts[2])
+        inf = {"app": "sonarr", "series_id": series["id"], "season": season}
+        numbers = sorted({e["episodeNumber"] for e in self.get(f"/api/v3/episode?seriesId={series['id']}") or []
+                          if e.get("seasonNumber") == season})
+        return dict(inf, entity=series, files=self.files_for(inf), numbers=numbers, title=f"{series.get('title')} S{season:02d}",
+                    search=f"/api/v3/release?seriesId={series['id']}&seasonNumber={season}")
+
+    @staticmethod
+    def match(releases: List[Dict[str, Any]], req: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """The chosen release in a fresh search: same info hash, else the same title from the
+        same indexer, else the same title anywhere."""
+        if req.get("info_hash"):
+            hit = next((r for r in releases if str(r.get("infoHash") or "").upper() == req["info_hash"]), None)
+            if hit:
+                return hit
+        same = [r for r in releases if r.get("title") == req["title"]]
+        return next((r for r in same if r.get("indexerId") == req.get("indexer_id")), same[0] if same else None)
+
+    def start_chosen(self, key: str, req: Dict[str, Any]) -> Dict[str, Any]:
+        app = key.split(":")[0]
+        arr = self.arr(app)
+        rec = self.state["better"].setdefault(key, {})
+        rec.update(release=req["title"], asked=req["at"], updated=self.d.now)
+
+        def done(result: str, state: str, take: bool = True, **extra: Any) -> Dict[str, Any]:
+            rec["result"] = result
+            if take:
+                rec["taken"] = req["at"]
+            return dict({"state": state}, **extra)
+
+        t = self.target(key)
+        if t is None:
+            return done("not in the library any more", f"{req['title']}: its title is not in the library any more")
+        rec["title"] = t["title"]
+        base = {"app": app, "title": t["title"], "reason": "chosen copy", "release": req["title"]}
+        if req.get("blocklist_id") and not self.d.watch_only and rec.get("unblocked") != req["at"]:
+            st, _ = arr.request_json(f"/api/v3/blocklist/{req['blocklist_id']}", method="DELETE")
+            rec["unblocked"] = req["at"]
+            self.d.audit(dict(base, action="better_unblocklist", result="ok" if st in (200, 202, 204) else f"HTTP {st}"))
+        releases = self.get(t["search"], timeout=240, app=app) or []
+        rel = self.match(releases, req)
+        if rel is None:
+            self.d.audit(dict(base, action="better_not_found", detail=f"{len(releases)} releases in the search"))
+            return done("not found in a new search (gone from the indexer?)", f"{t['title']}: the chosen release was not found")
+        if app == "sonarr":     # episodes without a file count too: a Retry often fills a missing one
+            episodes = sorted(covered(rel, t["numbers"]) & set(t["numbers"]))
+            if not episodes:
+                return done("it holds none of this season's episodes", f"{t['title']}: the release holds no episode of the season")
+        else:
+            episodes = [0]
+        size = float(rel.get("size") or 0)
+        if self.disk_free() < size + HEADROOM:
+            self.d.audit(dict(base, action="better_waiting_space", new_gb=round(size / GB, 1)))
+            return done(f"waiting for {round((size + HEADROOM) / GB)} GB free", f"{t['title']}: needs "
+                        f"{round((size + HEADROOM) / GB)} GB free", take=False)
+        if self.d.watch_only:
+            self.d.audit(dict(base, action="would_grab_chosen", new_gb=round(size / GB, 1)))
+            return done("would grab (the Doctor is watch-only)", f"{t['title']}: would grab the chosen copy")
+        st, body = arr.request_json("/api/v3/release", method="POST", payload={"guid": rel["guid"], "indexerId": rel["indexerId"]})
+        if st not in (200, 201):
+            self.d.audit(dict(base, action="better_grab_failed", detail=f"HTTP {st} {str(body)[:120]}"))
+            return done(f"grab failed (HTTP {st})", f"{t['title']}: grab failed")
+        langs = " ".join(str((f.get("mediaInfo") or {}).get("audioLanguages", "")) for f in t["files"].values()).lower()
+        need = self.language if self.language and has_language(rel, self.language) and LANG_CODES.get(self.language, "~") in langs else ""
+        self.state["inflight"] = dict(
+            {k: t[k] for k in ("app", "series_id", "season", "movie_id") if k in t},
+            key=key, title=t["title"], chosen=True, grabbed=self.d.now, need_language=need,
+            releases=[{"title": rel.get("title"), "guid": rel["guid"], "size": size, "episodes": episodes}],
+            old={str(n): {"id": f["id"], "path": f.get("path"), "size": float(f.get("size") or 0)} for n, f in t["files"].items()})
+        self.d.audit(dict(base, action="better_grab", new_gb=round(size / GB, 1)))
+        return done("downloading", f"{t['title']}: downloading the chosen copy ({round(size / GB, 1)} GB)")
+
     # ------------------------------------------------------------ follow + import
+    def record(self, inf: Dict[str, Any]) -> Dict[str, Any]:
+        """Where a title's results are kept: chosen copies apart from the compact job's picks."""
+        if inf.get("chosen"):
+            return self.state["better"].setdefault(inf["key"], {"title": inf["title"]})
+        return self.state["titles"].setdefault(inf["key"], {"title": inf["title"], "failures": 0})
+
     def follow(self) -> Dict[str, Any]:
         inf = self.state["inflight"]
-        rec = self.state["titles"].setdefault(inf["key"], {"title": inf["title"], "failures": 0})
-        series = next((s for s in self.get("/api/v3/series") or [] if s.get("id") == inf["series_id"]), {"title": inf["title"]})
-        queue = (self.get("/api/v3/queue?page=1&pageSize=1000&includeUnknownSeriesItems=false") or {}).get("records") or []
+        app = inf.get("app", "sonarr")
+        rec = self.record(inf)
+        if app == "radarr":
+            entity = self.get(f"/api/v3/movie/{inf['movie_id']}", app="radarr") or {"title": inf["title"]}
+            unknown = "includeUnknownMovieItems"
+        else:
+            entity = next((s for s in self.get("/api/v3/series") or [] if s.get("id") == inf["series_id"]), {"title": inf["title"]})
+            unknown = "includeUnknownSeriesItems"
+        queue = (self.get(f"/api/v3/queue?page=1&pageSize=1000&{unknown}=false", app=app) or {}).get("records") or []
         files_now = self.files_for(inf)
         pending = []
         for rel in inf["releases"]:
@@ -320,7 +451,7 @@ class CompactJob:
             if records:
                 state = str(records[0].get("trackedDownloadState") or "").lower()
                 if state in ("importpending", "importblocked") and not rel.get("import_sent"):
-                    problems = self.manual_import(inf, rel, series, records[0])
+                    problems = self.manual_import(inf, rel, entity, records[0])
                     if problems:
                         return self.reject(inf, rec, rel, records[0], problems)
                 pending.append(rel["title"])
@@ -339,12 +470,18 @@ class CompactJob:
         client has the torrent's metadata; then it shows the torrent's own name, which can differ
         (seen live: "...MAX.WEB-DL.[TR EN]..." became "...MAX.Web-DL.[TR-EN]..."). So the items are
         also matched by download id (the torrent hash), read once from the grab in Sonarr's history."""
-        mine = [q for q in queue if q.get("seriesId") == inf["series_id"]]
+        app = inf.get("app", "sonarr")
+        if app == "radarr":
+            mine = [q for q in queue if q.get("movieId") == inf["movie_id"]]
+            history_path = f"/api/v3/history/movie?movieId={inf['movie_id']}"
+        else:
+            mine = [q for q in queue if q.get("seriesId") == inf["series_id"]]
+            history_path = f"/api/v3/history/series?seriesId={inf['series_id']}&seasonNumber={inf['season']}"
         by_title = [q for q in mine if q.get("title") == rel["title"]]
         if by_title:
             return by_title
         if not rel.get("download_id"):
-            history = self.get(f"/api/v3/history/series?seriesId={inf['series_id']}&seasonNumber={inf['season']}") or []
+            history = self.get(history_path, app=app) or []
             grabs = [h for h in history if isinstance(h, dict) and str(h.get("eventType")) in ("grabbed", "1")
                      and h.get("sourceTitle") == rel["title"] and h.get("downloadId")]
             if grabs:
@@ -353,19 +490,25 @@ class CompactJob:
         return [q for q in mine if did and str(q.get("downloadId") or "").lower() == did]
 
     def files_for(self, inf: Dict[str, Any]) -> Dict[int, Dict[str, Any]]:
+        """Episode number -> its file for one season; a film's file is number 0."""
+        if inf.get("app") == "radarr":
+            films = [f for f in self.get(f"/api/v3/moviefile?movieId={inf['movie_id']}", app="radarr") or [] if isinstance(f, dict)]
+            return {0: films[-1]} if films else {}
         episodes = {e["episodeFileId"]: e for e in self.get(f"/api/v3/episode?seriesId={inf['series_id']}") or []
                     if e.get("hasFile") and e.get("seasonNumber") == inf["season"]}
         out = {}
         for f in self.get(f"/api/v3/episodefile?seriesId={inf['series_id']}") or []:
             ep = episodes.get(f["id"])
             if ep:
-                out[ep["episodeNumber"]] = f
+                out[ep["episodeNumber"]] = dict(f, episodeId=ep["id"])
         return out
 
     def manual_import(self, inf: Dict[str, Any], rel: Dict[str, Any], series: Dict[str, Any],
                       record: Dict[str, Any]) -> List[str]:
         """The verified manual import of auto_import.py, over existing files: video files only,
         no samples, the series title in the name, exactly the expected episodes of this season."""
+        if inf.get("app") == "radarr":
+            return self.manual_import_movie(inf, rel, series, record)
         did = record.get("downloadId")
         items = self.get(f"/api/v3/manualimport?downloadId={did}&seriesId={inf['series_id']}&filterExistingFiles=false") or []
         videos = [f for f in items if is_video_non_sample(str(f.get("path") or ""))]
@@ -403,6 +546,38 @@ class CompactJob:
                           files=len(files)))
         return []
 
+    def manual_import_movie(self, inf: Dict[str, Any], rel: Dict[str, Any], movie: Dict[str, Any],
+                            record: Dict[str, Any]) -> List[str]:
+        """Radarr's side: exactly one video (no samples), for this film, with its title in the name."""
+        did = record.get("downloadId")
+        items = self.get(f"/api/v3/manualimport?downloadId={did}&movieId={inf['movie_id']}&filterExistingFiles=false",
+                         app="radarr") or []
+        videos = [f for f in items if is_video_non_sample(str(f.get("path") or ""))]
+        problems = []
+        if len(videos) != 1:
+            problems.append(f"expected one video file, found {len(videos)}")
+        for f in videos[:1]:
+            if (f.get("movie") or {}).get("id") not in (None, inf["movie_id"]):
+                problems.append(f"{Path(str(f.get('path'))).name}: mapped to another film")
+            if not title_matches_release(movie, str(f.get("path") or ""), str(f.get("folderName") or "")):
+                problems.append(f"{Path(str(f.get('path'))).name}: film title not in the name")
+        base = {"app": "radarr", "title": inf["title"], "reason": "chosen copy import", "release": rel["title"]}
+        if problems:
+            rel["import_problems"] = problems[:5]
+            self.d.audit(dict(base, action="compact_import_held", detail=problems[:5]))
+            return problems
+        f = videos[0]
+        files = [{"path": f["path"], "folderName": f.get("folderName") or Path(str(f["path"])).parent.name,
+                  "movieId": inf["movie_id"], "quality": f.get("quality"),
+                  "languages": f.get("languages") or [{"id": 1, "name": "English"}],
+                  "releaseGroup": f.get("releaseGroup", ""), "indexerFlags": f.get("indexerFlags", 0), "downloadId": did}]
+        st, body = self.arr("radarr").request_json("/api/v3/command", method="POST",
+                                                   payload={"name": "ManualImport", "importMode": "auto", "files": files})
+        rel["import_sent"] = self.d.now
+        self.d.audit(dict(base, action="compact_import", result="ok" if st in (200, 201) else f"HTTP {st} {str(body)[:120]}",
+                          files=1))
+        return []
+
     def reject(self, inf: Dict[str, Any], rec: Dict[str, Any], rel: Dict[str, Any], record: Dict[str, Any],
                problems: List[str]) -> Dict[str, Any]:
         """A release whose files are not what it claims (seen live: a "Season 02" pack holding
@@ -411,7 +586,7 @@ class CompactJob:
         counts as failed, so the next run can try the next candidate instead of waiting a week."""
         removed = ""
         if record.get("id") is not None:
-            st, body = self.sonarr.request_json(
+            st, body = self.arr(inf.get("app", "sonarr")).request_json(
                 f"/api/v3/queue/{record['id']}?removeFromClient=true&blocklist=true&skipRedownload=true", method="DELETE")
             removed = "removed and blocklisted" if st in (200, 202, 204) else f"could not remove it (HTTP {st})"
         self.d.alert("compact_import", f"{inf['title']}: {rel['title']} was not imported ({problems[0]}); {removed or 'left in the queue'}")
@@ -421,17 +596,20 @@ class CompactJob:
         episodes = sorted({n for rel in inf["releases"] for n in rel["episodes"]})
         old_size = sum(inf["old"][str(n)]["size"] for n in episodes if str(n) in inf["old"])
         new_size = sum(float(files_now[n].get("size") or 0) for n in episodes if n in files_now)
-        problems = [f"E{n:02d} has no new file" for n in episodes
+        label = (lambda n: "the film") if inf.get("app") == "radarr" else (lambda n: f"E{n:02d}")
+        problems = [f"{label(n)} has no new file" for n in episodes
                     if n not in files_now or files_now[n].get("id") == inf["old"].get(str(n), {}).get("id")]
-        if new_size >= old_size:
+        if new_size >= old_size and not inf.get("chosen"):
             problems.append(f"not smaller ({round(new_size / GB, 1)} GB against {round(old_size / GB, 1)} GB)")
         code = LANG_CODES.get(inf.get("need_language") or "", "")
         for n in episodes:
             langs = str((files_now.get(n, {}).get("mediaInfo") or {}).get("audioLanguages", "")).lower()
             if code and langs and code not in langs and "und" not in langs:
-                problems.append(f"E{n:02d} lost its {inf['need_language']} audio ({langs})")
-        base = {"app": "sonarr", "title": inf["title"], "reason": "compact verify"}
+                problems.append(f"{label(n)} lost its {inf['need_language']} audio ({langs})")
+        base = {"app": inf.get("app", "sonarr"), "title": inf["title"], "reason": "compact verify"}
         self.state["inflight"] = None
+        if inf.get("chosen"):
+            return self.verified_chosen(inf, rec, base, problems, old_size, new_size)
         if problems:
             rec["last_result"] = "verify failed: " + "; ".join(problems[:3])
             self.d.alert("compact_verify", f"{inf['title']}: {problems[0]}. The old files are in the recycle bin for 7 days")
@@ -445,7 +623,28 @@ class CompactJob:
                           detail=f"{round(old_size / GB, 1)} GB -> {round(new_size / GB, 1)} GB"))
         return {"state": f"{inf['title']}: replaced, {round(saved, 1)} GB saved"}
 
+    def verified_chosen(self, inf: Dict[str, Any], rec: Dict[str, Any], base: Dict[str, Any], problems: List[str],
+                        old_size: float, new_size: float) -> Dict[str, Any]:
+        """A chosen copy may be bigger or smaller; space saved counts only when it is smaller."""
+        rec["updated"] = self.d.now
+        if problems:
+            rec["result"] = "verify failed: " + "; ".join(problems[:3])
+            self.d.alert("compact_verify", f"{inf['title']}: {problems[0]}. The old files are in the recycle bin for 7 days")
+            self.d.audit(dict(base, action="better_verify_failed", detail=problems[:5]))
+            return {"state": f"{inf['title']}: verification failed", "problems": problems[:5]}
+        change = f"{round(old_size / GB, 1)} GB -> {round(new_size / GB, 1)} GB"
+        self.state["saved_gb"] += max(0.0, (old_size - new_size) / GB)
+        rec.update(result=f"replaced: {change}", done=self.d.now)
+        self.d.audit(dict(base, action="better_done", detail=change))
+        return {"state": f"{inf['title']}: replaced with the chosen copy ({change})"}
+
     def fail(self, inf: Dict[str, Any], rec: Dict[str, Any], why: str) -> Dict[str, Any]:
+        if inf.get("chosen"):
+            rec.update(result="failed: " + why, updated=self.d.now)
+            self.state["inflight"] = None
+            self.d.audit({"app": inf.get("app", "sonarr"), "title": inf["title"], "reason": "chosen copy",
+                          "action": "better_failed", "detail": why})
+            return {"state": f"{inf['title']}: {why}"}
         rec["failures"] = rec.get("failures", 0) + 1
         if rec["failures"] >= MAX_FAILURES:
             rec["retry_after"] = self.d.now + RETRY_AFTER

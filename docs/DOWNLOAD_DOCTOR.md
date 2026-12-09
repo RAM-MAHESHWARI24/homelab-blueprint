@@ -93,6 +93,8 @@ It is watch-only in the Doctor's first week, like everything else: it logs `woul
 
 The Control Hub's **Library Insights** card (Apps view) lists the oversized seasons with the space each would free and the job's last result. **Find compact version now** asks the job to search a season on its next hourly run, skipping the 6-hour and 3-day waits (playback still pauses it). **Never compact** adds the `keep` tag for you.
 
+**Chosen copies.** **Choose a better copy** and blocklist **Retry** on the same card send the compact job one release the owner picked (`better_copy` in the hub's overrides file). The job takes it before its own picks, one title in flight at a time: it removes the blocklist entry for a Retry, searches again (the apps' release cache expires), finds the same release by info hash or title, grabs it and follows it to an import, running the verified manual import when the app holds it (films use Radarr's ManualImport: exactly one video, this film's title in the name). It then checks every file was replaced and that a second language the release promised is there. A chosen copy may be bigger than the old one; space saved counts only when it is smaller. Watch-only, playback and the free-space headroom apply as for compact picks; waiting for space keeps the request, every other outcome uses it up. Results stay on the card for 30 days.
+
 ## Weekly space report
 
 Report only, in `status.json` under `space`:
@@ -110,7 +112,7 @@ Under `/var/lib/homelab/download-doctor/`:
 | `actions.jsonl` | One line per decision: time, app, title, reason, hours stuck, indexer, action and result. Rotated at 1 MB |
 | `state.json` | Strikes and history; survives restarts and updates |
 | `overrides.json` | Optional, written by you: `{"protect": ["<hash>"], "extend": {"<hash>": <unix time>}}` exempts a torrent, or gives it unlimited patience until a time |
-| `overrides.d/*.json` | The same format, read together with `overrides.json` (protect lists joined, the latest deadline wins). The Control Hub writes `overrides.d/control-hub.json`; the installer makes the folder writable for the hub's user (`2775 root:homelab`). It can also hold `"compact_next": {"sonarr:<series id>:<season>": <unix time>}`: the compact job searches that season on its next run, once per request |
+| `overrides.d/*.json` | The same format, read together with `overrides.json` (protect lists joined, the latest deadline wins). The Control Hub writes `overrides.d/control-hub.json`; the installer makes the folder writable for the hub's user (`2775 root:homelab`). It can also hold `"compact_next": {"sonarr:<series id>:<season>": <unix time>}`: the compact job searches that season on its next run, once per request. And `"better_copy": {"sonarr:<series id>:<season>" or "radarr:<movie id>": {"at", "title", "indexer_id", "info_hash", "size", "blocklist_id"}}`: a chosen copy (see above), taken once per request time |
 | `cron.log` | Output of the scheduled runs |
 
 ## In the Control Hub

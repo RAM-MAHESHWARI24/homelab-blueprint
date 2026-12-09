@@ -350,9 +350,12 @@ class TestHubIntegration(Base):
 
     def test_junk_in_overrides_is_ignored(self):
         (self.dir / "overrides.d").mkdir()
-        (self.dir / "overrides.d" / "x.json").write_text('{"protect": ["../etc", 5], "extend": {"aa": "soon"}}', encoding="utf-8")
+        (self.dir / "overrides.d" / "x.json").write_text(
+            '{"protect": ["../etc", 5], "extend": {"aa": "soon"}, "better_copy": {"radarr:x": {"at": 1, "title": "A"},'
+            ' "lidarr:1": {"at": 1, "title": "A"}, "radarr:1": {"at": "soon", "title": "A"}, "radarr:2": {"at": 1},'
+            ' "sonarr:2": {"at": 1, "title": "A"}, "radarr:3": "A"}}', encoding="utf-8")
         (self.dir / "overrides.d" / "y.json").write_text("not json", encoding="utf-8")
-        self.assertEqual(dd.load_overrides(self.dir), {"protect": [], "extend": {}, "compact_next": {}})
+        self.assertEqual(dd.load_overrides(self.dir), {"protect": [], "extend": {}, "compact_next": {}, "better_copy": {}})
 
     def test_recent_replacements_with_outcome(self):
         qbit = FakeQbit([torrent("aa", state="metaDL")])
