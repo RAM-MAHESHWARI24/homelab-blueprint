@@ -316,7 +316,7 @@ class CompactJob:
             if all(files_now.get(n) and files_now[n].get("id") != inf["old"].get(str(n), {}).get("id") for n in rel["episodes"]):
                 rel["imported"] = self.d.now
                 continue
-            records = [q for q in queue if q.get("title") == rel["title"] and q.get("seriesId") == inf["series_id"]]
+            records = self.queue_records(queue, inf, rel)
             if records:
                 state = str(records[0].get("trackedDownloadState") or "").lower()
                 if state in ("importpending", "importblocked") and not rel.get("import_sent"):
@@ -333,6 +333,24 @@ class CompactJob:
                 return self.fail(inf, rec, "not finished within 7 days")
             return {"state": f"{inf['title']}: in progress", "pending": pending}
         return self.verify(inf, rec, files_now)
+
+    def queue_records(self, queue: List[Dict[str, Any]], inf: Dict[str, Any], rel: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """The queue items of a grabbed release. The queue shows the search title only until the
+        client has the torrent's metadata; then it shows the torrent's own name, which can differ
+        (seen live: "...MAX.WEB-DL.[TR EN]..." became "...MAX.Web-DL.[TR-EN]..."). So the items are
+        also matched by download id (the torrent hash), read once from the grab in Sonarr's history."""
+        mine = [q for q in queue if q.get("seriesId") == inf["series_id"]]
+        by_title = [q for q in mine if q.get("title") == rel["title"]]
+        if by_title:
+            return by_title
+        if not rel.get("download_id"):
+            history = self.get(f"/api/v3/history/series?seriesId={inf['series_id']}&seasonNumber={inf['season']}") or []
+            grabs = [h for h in history if isinstance(h, dict) and str(h.get("eventType")) in ("grabbed", "1")
+                     and h.get("sourceTitle") == rel["title"] and h.get("downloadId")]
+            if grabs:
+                rel["download_id"] = max(grabs, key=lambda h: str(h.get("date") or ""))["downloadId"]
+        did = str(rel.get("download_id") or "").lower()
+        return [q for q in mine if did and str(q.get("downloadId") or "").lower() == did]
 
     def files_for(self, inf: Dict[str, Any]) -> Dict[int, Dict[str, Any]]:
         episodes = {e["episodeFileId"]: e for e in self.get(f"/api/v3/episode?seriesId={inf['series_id']}") or []

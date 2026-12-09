@@ -46,6 +46,7 @@ class FakeSonarr:
         self.tags = [{"id": 5, "label": "keep"}]
         self.releases = releases
         self.queue = []
+        self.history = []
         self.manual = []
         self.calls = []
         self.timeout = 30
@@ -70,9 +71,13 @@ class FakeSonarr:
             return 200, [{"quality": {"name": "HDTV-1080p"}, "minSize": 4}, {"quality": {"name": "HDTV-720p"}, "minSize": 3}]
         if path == "/api/v3/release" and method == "POST":
             rel = next(r for r in self.releases if r["guid"] == payload["guid"])
-            self.queue.append({"id": len(self.queue) + 1, "title": rel["title"], "seriesId": 2, "downloadId": f"H{len(self.queue)}",
+            did = f"H{len(self.queue)}"
+            self.queue.append({"id": len(self.queue) + 1, "title": rel["title"], "seriesId": 2, "downloadId": did,
                                "trackedDownloadState": "downloading"})
+            self.history.append({"eventType": "grabbed", "sourceTitle": rel["title"], "downloadId": did, "date": "2026-12-09T02:35:00Z"})
             return 200, {}
+        if path.startswith("/api/v3/history/series?"):
+            return 200, copy.deepcopy(self.history)
         if path.startswith("/api/v3/queue?"):
             return 200, {"records": copy.deepcopy(self.queue)}
         if path.startswith("/api/v3/manualimport?"):
@@ -284,6 +289,30 @@ class TestImportAndVerify(Base):
         self.assertEqual(sonarr.posts("/api/v3/command"), [])
         self.assertIn("replaced", status["state"])
         self.assertIsNone(doc.state["compact"]["inflight"])
+
+    def test_queue_item_renamed_by_the_client_is_still_followed(self):
+        """Seen live (Succession S04, 12 Monkeys S04): once qBittorrent has the metadata, the
+        queue shows the torrent's own name, not the search title. The job used to call that
+        "left the queue" and log a failure, though Sonarr imported the pack an hour later."""
+        sonarr = self.start()
+        renamed = "Succession.S01.1080p.AMZN.Web-DL.10bit.x265"
+        sonarr.queue[0]["title"] = renamed
+        status, doc = self.run_job(sonarr, now=T0 + 3600)
+        self.assertIn("in progress", status["state"])
+        self.assertEqual(doc.state["compact"]["titles"]["sonarr:2:1"]["failures"], 0)
+        sonarr.complete(renamed, range(1, 11), 1.75 * GB)
+        self.run_job(sonarr, now=T0 + 7200)
+        (_, _, cmd), = sonarr.posts("/api/v3/command")
+        self.assertEqual({f["downloadId"] for f in cmd["files"]}, {"H0"})
+        sonarr.imported(range(1, 11), 1.75 * GB)
+        status, _ = self.run_job(sonarr, now=T0 + 10800)
+        self.assertIn("replaced", status["state"])
+
+    def test_a_removed_download_still_fails_when_renamed_items_are_looked_up(self):
+        sonarr = self.start()
+        sonarr.queue = []
+        status, _ = self.run_job(sonarr, now=T0 + 3600)
+        self.assertIn("left the queue", status["state"])
 
     def test_import_held_when_files_do_not_match(self):
         sonarr = self.start()
