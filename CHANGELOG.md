@@ -58,6 +58,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 - The schema migrator adds `MEDIA_PROFILES=off` to an existing install's `mediaserver.env`: an upgraded server keeps its current profiles until its owner runs `profiles migrate`.
 
 ### Fixed
+- Control Hub library insights: a picture bitrate just under its floor reads "just under 1.0 Mbps" instead of "about 1.0 Mbps; clean needs 1.0 Mbps or more".
 - Control Hub library insights read Sonarr's runtime under an hour (`43:15`) correctly. It was taken as unreadable, so every episode used the series' nominal runtime, which skewed MB/min for specials and short episodes.
 - Download Doctor compact replacement: a release whose files fail the import check (seen live: a "Season 02" pack holding season 3) is now removed and blocklisted at once. Before, it stayed in the queue, was held again every hour, and blocked all compacting for up to 7 days.
 - Download Doctor compact replacement no longer reports a working download as failed when qBittorrent renames it. Once the client has the torrent's metadata, Sonarr's queue shows the torrent's own name instead of the search title (seen live: *Succession* S04 and *12 Monkeys* S04), and the job took that as "left the queue without importing". Sonarr imported both packs itself, but the attempts counted as failures and their savings were never added. The job now also matches the queue by download id, read from the grab in Sonarr's history.

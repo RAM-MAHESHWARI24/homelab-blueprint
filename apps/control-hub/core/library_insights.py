@@ -156,8 +156,10 @@ def picture_issue(media_info: Optional[Dict[str, Any]], size_bytes: Any, minutes
     floor = VIDEO_FLOORS_MBPS[tier][family]
     if rate is None or rate >= floor:
         return None
-    return {"video_mbps": round(rate, 1), "floor": floor,
-            "reason": f"{tier} {_codec_label(family, mi)} at about {rate:.1f} Mbps; clean needs {floor} Mbps or more"}
+    # 0.96 under a 1.0 floor would read "about 1.0 Mbps; clean needs 1.0" at one decimal.
+    shown = f"about {rate:.1f}" if round(rate, 1) < floor else f"just under {floor}"
+    return {"video_mbps": round(rate, 2), "floor": floor,
+            "reason": f"{tier} {_codec_label(family, mi)} at {shown} Mbps; clean needs {floor} Mbps or more"}
 
 
 def tv_incompatible(media_info: Optional[Dict[str, Any]]) -> str:

@@ -173,6 +173,13 @@ class TestPictureQuality(unittest.TestCase):
         self.assertIn("720p x264 8-bit", issue["reason"])
         self.assertEqual(issue["floor"], 1.5)
 
+    def test_rate_just_under_the_floor_does_not_read_as_equal(self):
+        """Live Friends S00: 0.96 Mbps showed as "about 1.0 Mbps; clean needs 1.0 Mbps or more"."""
+        issue = li.picture_issue(self.mi("1920x1080", "x265", 10), 0, 45, rate=0.96)
+        self.assertIn("just under 1.0 Mbps", issue["reason"])
+        self.assertEqual(issue["video_mbps"], 0.96)
+        self.assertIn("about 0.5 Mbps", li.picture_issue(self.mi("1280x720", "x265"), 0, 45, rate=0.5)["reason"])
+
     def test_10bit_hevc_needs_less_than_8bit(self):
         ten = li.picture_issue(self.mi("1920x1080", "x265", 10), 0.5 * GB, 45)    # ~1.5 Mbps
         eight = li.picture_issue(self.mi("1920x1080", "x265", 8), 0.5 * GB, 45)
