@@ -724,10 +724,10 @@ def _poll_qbittorrent():
                         "progress": round(t_prog * 100, 1),
                         "dl_mbps": round((t_dl * 8) / 1_000_000.0, 2),
                         "up_mbps": round((t_up * 8) / 1_000_000.0, 2),
-                        "dl_mbs": round(t_dl / 1_048_576.0, 2),
-                        "up_mbs": round(t_up / 1_048_576.0, 2),
-                        "size_gb": round(size_b / (1024**3), 2),
-                        "completed_gb": round(comp_b / (1024**3), 2),
+                        "dl_mbs": round(t_dl / 1_000_000.0, 2),
+                        "up_mbs": round(t_up / 1_000_000.0, 2),
+                        "size_gb": round(size_b / 1e9, 2),
+                        "completed_gb": round(comp_b / 1e9, 2),
                         "eta": format_eta(t.get("eta", 0), t_state),
                         # Swarm, for the unified media queue (plan section 9.2).
                         "seeds": int(t.get("num_seeds") or 0),
@@ -804,8 +804,8 @@ def telemetry_worker():
 
             rx_mbps = (rx_rate * 8) / 1_000_000.0
             tx_mbps = (tx_rate * 8) / 1_000_000.0
-            rx_mbs = rx_rate / 1_048_576.0
-            tx_mbs = tx_rate / 1_048_576.0
+            rx_mbs = rx_rate / 1_000_000.0
+            tx_mbs = tx_rate / 1_000_000.0
             total_lan_mbps = rx_mbps + tx_mbps
             link_speed, nic_duplex, nic_spec_text = get_nic_link_info(active_iface)
             lan_gauge_pct = (
@@ -847,8 +847,8 @@ def telemetry_worker():
 
             dl_mbps = (dl_speed * 8) / 1_000_000.0
             up_mbps = (up_speed * 8) / 1_000_000.0
-            dl_mbs = dl_speed / 1_048_576.0
-            up_mbs = up_speed / 1_048_576.0
+            dl_mbs = dl_speed / 1_000_000.0
+            up_mbs = up_speed / 1_000_000.0
             total_wan_mbps = dl_mbps + up_mbps
             total_wan_mbs = dl_mbs + up_mbs
 
@@ -862,8 +862,8 @@ def telemetry_worker():
                     rates[dev] = (
                         round((dr * 512 * 8) / (dt * 1_000_000.0), 2),
                         round((dw * 512 * 8) / (dt * 1_000_000.0), 2),
-                        round((dr * 512) / (dt * 1_048_576.0), 2),
-                        round((dw * 512) / (dt * 1_048_576.0), 2),
+                        round((dr * 512) / (dt * 1_000_000.0), 2),
+                        round((dw * 512) / (dt * 1_000_000.0), 2),
                     )
                 else:
                     rates[dev] = (0.0, 0.0, 0.0, 0.0)
@@ -1043,7 +1043,7 @@ def telemetry_worker():
                 pool_used_gb = None
                 if DETECTED_DATA_MOUNT and os.path.exists(DETECTED_DATA_MOUNT):
                     du = shutil.disk_usage(DETECTED_DATA_MOUNT)
-                    pool_used_gb = du.used / (1024 ** 3)
+                    pool_used_gb = du.used / 1e9
                 record_history_sample({
                     "cpu_pct": cpu_usage_pct,
                     "cpu_temp_c": cpu_temp,

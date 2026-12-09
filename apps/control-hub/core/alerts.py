@@ -474,7 +474,7 @@ def collect_disks(config: Dict, mounts: List[str], usage=shutil.disk_usage) -> L
             continue
         seen.add(ident)
         pct = round(u.used / u.total * 100, 1) if u.total else 0
-        free_gb = round(u.free / 1024**3, 1)
+        free_gb = round(u.free / 1e9, 1)
         if pct >= crit:
             t, s = RULE_INFO["disk_critical"]
             out.append(Condition(f"disk_critical:{mount}", "disk_critical", s, f"{t}: {mount}", f"{mount} is {pct}% full ({free_gb} GB free)."))

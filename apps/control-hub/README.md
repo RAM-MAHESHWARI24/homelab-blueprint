@@ -57,10 +57,12 @@ Control Hub is organized into modular Python backend widgets (`widgets/`) and ma
 **Library Insights card** (`widgets/library_insights.py`, `core/library_insights.py`). It reads Radarr's and Sonarr's media info and shows:
 * dual-audio coverage: films in another language that also have the second language, and the ones that don't;
 * files with audio in neither the original nor the second language (untagged `und` audio is unknown, not wrong);
-* files below the app's own minimum size for their quality;
+* **low picture quality**: files below the app's own minimum size for their quality, and seasons or films whose picture bitrate is under the floor for their resolution, codec and bit depth (`VIDEO_FLOORS_MBPS`; for example 1.5 Mbps for 720p 8-bit x264, 1.0 Mbps for 1080p 10-bit HEVC), or that are standard definition on an HD profile. Each row says why. A season is judged on its average, because CRF encodes vary by episode;
 * files the TVs may not play (AV1, Dolby Vision without HDR10);
 * oversized titles on the compact profile, the space a compact copy would free and the Download Doctor's compact progress;
-* the media disk forecast.
+* the media disk's free space, and what is left after the downloads still in the queues finish; the media disk forecast.
+
+Sizes across the hub are decimal (1 GB = 10^9 bytes), as drives are labelled and as the Radarr/Sonarr figures here are counted; RAM stays in GiB.
 
 Each row has **Search for a better copy** (the app's own search). TV seasons also have **Find compact version now** (the compact job searches it on its next hourly run) and **Never compact** / **Allow compact** (Sonarr's `keep` tag). The **indexer scoreboard** shows each indexer's grabs, import rate, downloads the Doctor replaced and median time to import over 30 days, and suggests Prowlarr priorities; **Apply** changes one after a confirmation. Results are cached for 30 minutes; **Re-scan library** reads the library again.
 

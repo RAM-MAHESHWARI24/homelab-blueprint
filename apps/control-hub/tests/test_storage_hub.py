@@ -70,18 +70,18 @@ class TestStorageHub(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             hist = str(Path(tmp) / "history.json")
             base_ts = 1_700_000_000.0
-            total = 1000 * (1024**3)
-            storage_sizes.record_storage_sample(hist, "/mnt/hdd/data", 800 * (1024**3), total, now_ts=base_ts)
+            total = 1000 * 10**9
+            storage_sizes.record_storage_sample(hist, "/mnt/hdd/data", 800 * 10**9, total, now_ts=base_ts)
 
             # Single recent sample cannot produce a multi-day trend yet
             early = storage_sizes.compute_fill_forecast(
-                hist, "/mnt/hdd/data", 805 * (1024**3), total, now_ts=base_ts + 3600
+                hist, "/mnt/hdd/data", 805 * 10**9, total, now_ts=base_ts + 3600
             )
             self.assertFalse(early["ready"])
 
             # 10 days later with +5 GB/day -> 150 GB remaining -> ~30 days until full
             grown = storage_sizes.compute_fill_forecast(
-                hist, "/mnt/hdd/data", 850 * (1024**3), total, now_ts=base_ts + 10 * 86400
+                hist, "/mnt/hdd/data", 850 * 10**9, total, now_ts=base_ts + 10 * 86400
             )
             self.assertTrue(grown["ready"])
             self.assertEqual(grown["trend"], "growing")
@@ -90,7 +90,7 @@ class TestStorageHub(unittest.TestCase):
 
             # Negative/zero delta reports steady state
             shrunk = storage_sizes.compute_fill_forecast(
-                hist, "/mnt/hdd/data", 780 * (1024**3), total, now_ts=base_ts + 10 * 86400
+                hist, "/mnt/hdd/data", 780 * 10**9, total, now_ts=base_ts + 10 * 86400
             )
             self.assertTrue(shrunk["ready"])
             self.assertIsNone(shrunk["days_until_full"])

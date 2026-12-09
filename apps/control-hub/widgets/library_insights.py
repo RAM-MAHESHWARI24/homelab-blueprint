@@ -114,7 +114,25 @@ def _forecast() -> Optional[Dict[str, Any]]:
     except OSError:
         return None
     f = storage_sizes.compute_fill_forecast(STORAGE_HISTORY_FILE, HDD_DATA, du.used, du.total) or {}
-    return dict(f, mount=HDD_DATA, free_gb=round(du.free / 1e9, 1), used_percent=round(100.0 * du.used / du.total, 1))
+    left = _downloads_left()
+    return dict(f, mount=HDD_DATA, free_gb=round(du.free / 1e9, 1), used_percent=round(100.0 * du.used / du.total, 1),
+                downloads_left_gb=round(left / 1e9, 1) if left is not None else None,
+                free_after_downloads_gb=round(max(du.free - left, 0) / 1e9, 1) if left is not None else None)
+
+
+def _downloads_left() -> Optional[float]:
+    """Bytes the apps' queued downloads still have to write; None when no app answered."""
+    queues, answered = [], False
+    for app in ("radarr", "sonarr"):
+        if app not in mp._apps():
+            continue
+        try:
+            data = mp._arr(app, "GET", "/api/v3/queue", params={"page": 1, "pageSize": 1000}, timeout=15) or {}
+            queues.append(data.get("records") or [])
+            answered = True
+        except Exception:  # noqa: BLE001 - one app down: the figure is just missing that app
+            continue
+    return li.downloads_left_bytes(queues) if answered else None
 
 
 def build_insights() -> Dict[str, Any]:
