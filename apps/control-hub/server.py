@@ -22,6 +22,7 @@ from widgets.media_activity import media_activity_bp
 from widgets.media_profiles import media_profiles_bp
 from widgets.media_requests import media_requests_bp
 from widgets.library_insights import library_insights_bp
+from widgets.better_copy import better_copy_bp
 from widgets.backup_sync import backup_sync_bp
 from widgets.system_vitals import system_vitals_bp
 from widgets.storage_ops import storage_ops_bp
@@ -156,6 +157,7 @@ def create_app():
     app.register_blueprint(media_profiles_bp)
     app.register_blueprint(media_requests_bp)
     app.register_blueprint(library_insights_bp)
+    app.register_blueprint(better_copy_bp)
     app.register_blueprint(backup_sync_bp)
     app.register_blueprint(system_vitals_bp)
     app.register_blueprint(storage_ops_bp)

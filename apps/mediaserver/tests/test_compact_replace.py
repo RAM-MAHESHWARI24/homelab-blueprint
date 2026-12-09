@@ -84,6 +84,8 @@ class FakeSonarr:
             return 200, copy.deepcopy(self.manual)
         if path == "/api/v3/command":
             return 201, {}
+        if path.startswith("/api/v3/blocklist/") and method == "DELETE":
+            return 200, {}
         if path.startswith("/api/v3/queue/") and method == "DELETE":
             qid = int(path.split("/")[4].split("?")[0])
             self.queue = [q for q in self.queue if q["id"] != qid]
@@ -371,6 +373,189 @@ class TestImportAndVerify(Base):
         self.assertGreater(rec["retry_after"], now)
         status, _ = self.run_job(sonarr, now=now)
         self.assertIn("nothing to compact", status["state"])
+
+
+# ------------------------------------------------------------------ chosen copies
+class FakeRadarr:
+    """One film with one file; a grab goes to the queue and the history, like FakeSonarr."""
+
+    def __init__(self, releases, size=2.0 * GB, langs="eng"):
+        self.movie = {"id": 31, "title": "Khauf", "year": 2025, "alternateTitles": []}
+        self.files = [{"id": 900, "size": size, "path": "/data/media/movies/Khauf (2025)/Khauf.720p.x264.mkv",
+                       "mediaInfo": {"audioLanguages": langs}}]
+        self.releases, self.queue, self.history, self.manual, self.calls = releases, [], [], [], []
+        self.timeout = 30
+
+    def request_json(self, path, method="GET", payload=None):
+        if method != "GET":
+            self.calls.append((method, path, payload))
+        if path == "/api/v3/movie/31":
+            return 200, copy.deepcopy(self.movie)
+        if path.startswith("/api/v3/movie/"):
+            return 404, None
+        if path.startswith("/api/v3/moviefile?"):
+            return 200, copy.deepcopy(self.files)
+        if path.startswith("/api/v3/release?"):
+            assert self.timeout >= 200, "searches need a long timeout"
+            return 200, copy.deepcopy(self.releases)
+        if path == "/api/v3/release" and method == "POST":
+            rel = next(r for r in self.releases if r["guid"] == payload["guid"])
+            self.queue.append({"id": 1, "title": rel["title"], "movieId": 31, "downloadId": "M0", "trackedDownloadState": "downloading"})
+            self.history.append({"eventType": "grabbed", "sourceTitle": rel["title"], "downloadId": "M0", "date": "2026-12-09T02:35:00Z"})
+            return 200, {}
+        if path.startswith("/api/v3/history/movie?"):
+            return 200, copy.deepcopy(self.history)
+        if path.startswith("/api/v3/queue?"):
+            return 200, {"records": copy.deepcopy(self.queue)}
+        if path.startswith("/api/v3/manualimport?"):
+            return 200, copy.deepcopy(self.manual)
+        if path == "/api/v3/command":
+            return 201, {}
+        if path.startswith("/api/v3/queue/") and method == "DELETE":
+            self.queue = []
+            return 200, {}
+        if path.startswith("/api/v3/blocklist/") and method == "DELETE":
+            return 200, {}
+        return 404, None
+
+    def complete(self, names):
+        self.queue[0]["trackedDownloadState"] = "importBlocked"
+        self.manual = [{"path": f"/data/torrents/movies/Khauf.2025/{n}", "folderName": "Khauf.2025",
+                        "movie": {"id": 31}, "quality": {"quality": {"name": "WEBDL-1080p"}}} for n in names]
+
+    def imported(self, size, langs="eng"):
+        self.files = [{"id": 901, "size": size, "path": "/data/media/movies/Khauf (2025)/Khauf.1080p.x265.mkv",
+                       "mediaInfo": {"audioLanguages": langs}}]
+        self.queue = []
+
+
+BIG = release("Succession.S01.1080p.BluRay.x265.10bit-Joy", 60 * GB, 30, full=True,
+              rejections=["60.0 GB is larger than maximum allowed 40.0 GB"])
+FILM = dict(release("Khauf.2025.S01.1080p.AMZN.WEB-DL.HEVC-PrimeFix", 6 * GB, 20,
+                    rejections=["Blocklisted"]), infoHash="abc123", indexerId=9)
+
+
+class TestChosenCopies(Base):
+    """"Choose a better copy" and blocklist Retry: the hub writes better_copy, the Doctor does the rest."""
+
+    def ask(self, key, at, **req):
+        d = self.dir / dd.OVERRIDES_DIR
+        d.mkdir(exist_ok=True)
+        (d / "hub.json").write_text(json.dumps({"better_copy": {key: dict({"at": at}, **req)}}), encoding="utf-8")
+
+    def run_both(self, arrs, now=T0, watch_days=0, free=500 * GB, streaming=False, language=""):
+        doc = dd.Doctor(None, arrs, self.dir, now=lambda: now, watch_days=watch_days, language=language)
+        job = cr.CompactJob(doc, "", language, streaming=lambda: streaming, disk_free=lambda: free)
+        return doc.run_compact(job), doc
+
+    def test_a_bigger_chosen_season_is_grabbed_imported_and_verified(self):
+        """Friends 720p at 0.5 Mbps -> a 10-bit 1080p pack: bigger, and Sonarr rejects it for size."""
+        sonarr = FakeSonarr([PACK, BIG])
+        self.ask("sonarr:2:1", T0 - 60, title=BIG["title"], indexer_id=7, size=BIG["size"])
+        status, doc = self.run_job(sonarr)
+        self.assertIn("downloading the chosen copy", status["state"])
+        self.assertEqual(sonarr.posts("/api/v3/release")[0][2]["guid"], BIG["guid"], "the chosen one, not the compact pick")
+        sonarr.complete(BIG["title"], range(1, 11), 6 * GB)
+        self.run_job(sonarr, now=T0 + 3600)
+        self.assertEqual(len(sonarr.posts("/api/v3/command")), 1)
+        sonarr.imported(range(1, 11), 6 * GB)
+        status, doc = self.run_job(sonarr, now=T0 + 7200)
+        self.assertIn("replaced with the chosen copy", status["state"])
+        better = status["better"]["sonarr:2:1"]
+        self.assertTrue(better["result"].startswith("replaced: 46.9 GB -> 60.0 GB"), better)
+        self.assertEqual(status["saved_gb"], 0, "a bigger copy saves nothing")
+        self.assertEqual(doc.state["compact"]["titles"], {}, "the compact job's own records are untouched")
+
+    def test_a_request_is_taken_once_and_asking_again_reruns_it(self):
+        sonarr = FakeSonarr([BIG])
+        self.ask("sonarr:2:1", T0 - 60, title="Gone.From.The.Indexer", size=1)
+        status, _ = self.run_job(sonarr)
+        self.assertIn("not found", status["state"])
+        self.assertIn("not found in a new search", status["better"]["sonarr:2:1"]["result"])
+        status, _ = self.run_job(sonarr, now=T0 + 3600)
+        self.assertNotIn("not found", status["state"], "used once")
+        self.ask("sonarr:2:1", T0 + 3000, title=BIG["title"], indexer_id=7)
+        status, _ = self.run_job(sonarr, now=T0 + 3600)
+        self.assertIn("downloading the chosen copy", status["state"])
+
+    def test_found_by_info_hash_when_the_title_changed(self):
+        renamed = dict(BIG, title="Succession S01 (1080p BluRay x265 10bit Joy)", infoHash="FEED01")
+        sonarr = FakeSonarr([renamed])
+        self.ask("sonarr:2:1", T0 - 60, title=BIG["title"], info_hash="feed01")
+        status, _ = self.run_job(sonarr)
+        self.assertIn("downloading", status["state"])
+
+    def test_guards_watch_only_playback_and_space(self):
+        sonarr = FakeSonarr([BIG])
+        self.ask("sonarr:2:1", T0 - 60, title=BIG["title"], blocklist_id=5)
+        status, _ = self.run_job(sonarr, watch_days=7)
+        self.assertIn("would grab", status["state"])
+        self.assertEqual(sonarr.calls, [], "watch-only: no grab and the blocklist entry stays")
+        self.ask("sonarr:2:1", T0, title=BIG["title"])
+        status, _ = self.run_job(sonarr, now=T0 + 60, streaming=True)
+        self.assertIn("paused", status["state"])
+        status, _ = self.run_job(sonarr, now=T0 + 120, free=70 * GB)
+        self.assertIn("needs 80 GB free", status["state"])
+        status, _ = self.run_job(sonarr, now=T0 + 3600)
+        self.assertIn("downloading", status["state"], "waiting for space does not use up the request")
+
+    def test_retry_fills_a_missing_episode(self):
+        """Slow Horses S01E06 was blocklisted, so the episode has no file; Retry grabs it."""
+        single = release("Succession.S01E06.1080p.HEVC.x265-MeGusta", 1.1 * GB, 12, episodes=[6], rejections=["Blocklisted"])
+        sonarr = FakeSonarr([single])
+        sonarr.files = [f for f in sonarr.files if f["id"] != 106]
+        sonarr.episodes[5].update(hasFile=False, episodeFileId=0)
+        self.ask("sonarr:2:1", T0 - 60, title=single["title"], blocklist_id=3)
+        status, doc = self.run_job(sonarr)
+        self.assertIn("downloading", status["state"])
+        self.assertEqual(doc.state["compact"]["inflight"]["releases"][0]["episodes"], [6])
+        sonarr.complete(single["title"], [6], 1.1 * GB, name="Succession.S01E06.1080p")
+        self.run_job(sonarr, now=T0 + 3600)
+        sonarr.files.append(ep_file(2006, 6, size=1.1 * GB, codec="x265"))
+        sonarr.episodes[5].update(hasFile=True, episodeFileId=2006)
+        sonarr.queue = []
+        status, _ = self.run_job(sonarr, now=T0 + 7200)
+        self.assertIn("replaced with the chosen copy (0.0 GB -> 1.1 GB)", status["state"])
+
+    def test_blocklist_retry_removes_the_entry_before_searching(self):
+        radarr = FakeRadarr([FILM])
+        self.ask("radarr:31", T0 - 60, title=FILM["title"], blocklist_id=12, info_hash="ABC123")
+        status, _ = self.run_both({"radarr": radarr})
+        self.assertIn("downloading the chosen copy", status["state"])
+        self.assertEqual([c[:2] for c in radarr.calls], [("DELETE", "/api/v3/blocklist/12"), ("POST", "/api/v3/release")])
+
+    def test_a_film_full_cycle(self):
+        radarr = FakeRadarr([FILM])
+        self.ask("radarr:31", T0 - 60, title=FILM["title"], indexer_id=9)
+        self.run_both({"radarr": radarr})
+        radarr.complete(["Khauf.2025.1080p.WEB-DL.HEVC-PrimeFix.mkv", "Sample/khauf.sample.mkv"])
+        self.run_both({"radarr": radarr}, now=T0 + 3600)
+        (_, _, cmd), = [c for c in radarr.calls if c[1] == "/api/v3/command"]
+        self.assertEqual([(f["movieId"], f["downloadId"]) for f in cmd["files"]], [(31, "M0")])
+        radarr.imported(3 * GB)
+        status, doc = self.run_both({"radarr": radarr}, now=T0 + 7200)
+        self.assertIn("replaced with the chosen copy (2.0 GB -> 3.0 GB)", status["state"])
+        self.assertIsNone(doc.state["compact"]["inflight"])
+
+    def test_a_film_download_with_two_videos_is_refused_and_blocklisted(self):
+        radarr = FakeRadarr([FILM])
+        self.ask("radarr:31", T0 - 60, title=FILM["title"])
+        self.run_both({"radarr": radarr})
+        radarr.complete(["Khauf.2025.Part1.mkv", "Khauf.2025.Part2.mkv"])
+        status, doc = self.run_both({"radarr": radarr}, now=T0 + 3600)
+        self.assertIn("not imported: expected one video file, found 2", status["state"])
+        self.assertTrue(any(c[0] == "DELETE" and "blocklist=true" in c[1] for c in radarr.calls))
+        self.assertTrue(status["better"]["radarr:31"]["result"].startswith("failed:"))
+
+    def test_a_promised_second_language_must_arrive(self):
+        hindi = dict(FILM, customFormats=[{"name": "Lang · Hindi + Original (named)"}])
+        radarr = FakeRadarr([hindi], langs="hin/eng")
+        self.ask("radarr:31", T0 - 60, title=FILM["title"])
+        self.run_both({"radarr": radarr}, language="Hindi")
+        radarr.imported(3 * GB, langs="eng")
+        status, _ = self.run_both({"radarr": radarr}, now=T0 + 3600, language="Hindi")
+        self.assertIn("verification failed", status["state"])
+        self.assertIn("lost its Hindi audio", status["better"]["radarr:31"]["result"])
 
 
 class TestRulesAndSpace(unittest.TestCase):

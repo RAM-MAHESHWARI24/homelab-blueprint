@@ -119,8 +119,13 @@ def load_overrides(state_dir: Path) -> Dict[str, Any]:
     Anything that isn't a torrent hash is ignored.
 
     ``compact_next`` ({"sonarr:<series id>:<season>": requested-at epoch}) asks the compact job
-    to search that season on its next run; the newest request per season wins."""
-    protect, extend, compact_next = set(), {}, {}
+    to search that season on its next run; the newest request per season wins.
+
+    ``better_copy`` ({"sonarr:<series id>:<season>" | "radarr:<movie id>": {"at", "title",
+    "indexer_id", "info_hash", "size", "blocklist_id"}}) is a release the owner chose on the
+    dashboard ("Choose a better copy", or Retry on a blocklisted one). The compact job grabs,
+    imports and verifies it; the newest request per title wins."""
+    protect, extend, compact_next, better = set(), {}, {}, {}
     for path in [state_dir / "overrides.json"] + sorted((state_dir / OVERRIDES_DIR).glob("*.json")):
         data = read_json(path, {})
         if not isinstance(data, dict):
@@ -140,7 +145,38 @@ def load_overrides(state_dir: Path) -> Dict[str, Any]:
                 continue
             if _compact_key(key):
                 compact_next[key] = max(at, compact_next.get(key, 0.0))
-    return {"protect": sorted(protect), "extend": extend, "compact_next": compact_next}
+        for key, req in (data.get("better_copy") or {}).items() if isinstance(data.get("better_copy"), dict) else []:
+            clean = _better_request(key, req)
+            if clean and clean["at"] > better.get(key, {}).get("at", 0.0):
+                better[key] = clean
+    return {"protect": sorted(protect), "extend": extend, "compact_next": compact_next, "better_copy": better}
+
+
+def _better_key(value: Any) -> bool:
+    """"sonarr:<series id>:<season>" or "radarr:<movie id>"."""
+    parts = str(value).split(":") if isinstance(value, str) else []
+    return ((len(parts) == 3 and parts[0] == "sonarr" and parts[1].isdigit() and parts[2].isdigit())
+            or (len(parts) == 2 and parts[0] == "radarr" and parts[1].isdigit()))
+
+
+def _better_request(key: Any, req: Any) -> Optional[Dict[str, Any]]:
+    """A chosen release, validated: a known key, a time and the release title are required."""
+    if not _better_key(key) or not isinstance(req, dict) or not str(req.get("title") or "").strip():
+        return None
+    try:
+        clean: Dict[str, Any] = {"at": float(req.get("at")), "title": str(req["title"]).strip()[:300],
+                                 "size": float(req.get("size") or 0)}
+    except (TypeError, ValueError):
+        return None
+    for field in ("indexer_id", "blocklist_id"):
+        try:
+            if req.get(field) is not None:
+                clean[field] = int(req[field])
+        except (TypeError, ValueError):
+            pass
+    if _hex(req.get("info_hash")):
+        clean["info_hash"] = str(req["info_hash"]).upper()
+    return clean
 
 
 def _compact_key(value: Any) -> bool:

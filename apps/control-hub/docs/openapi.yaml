@@ -466,6 +466,109 @@ paths:
         '500': { description: The overrides file could not be written (re-run the installer) }
         '502': { description: Sonarr could not be reached }
 
+  /api/media/better/search:
+    post:
+      summary: Ranked releases for one film or season (choose a better copy)
+      description: >-
+        Runs Radarr's or Sonarr's release search (never grabs; can take minutes) and ranks
+        every release that holds the whole film or season, including those the app rejects:
+        a clean picture (estimated picture bitrate at or above the floor for its resolution,
+        codec and bit depth), the second language when the file on disk has it, at least
+        4 seeders, then the smallest GB per hour. Releases with no seeders, Junk or Compat
+        formats, several seasons or standard definition are listed with choosable false.
+        Release guids are kept on the server; each candidate has a token for choose, valid
+        for an hour. Owner only.
+      tags: [Media Ingest]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, id]
+              properties:
+                kind: { type: string, enum: [movie, series] }
+                id: { type: integer }
+                season: { type: integer, description: Required for series }
+      responses:
+        '200':
+          description: >-
+            {success, key, title, language, searched, total, now: {size_gb, gb_per_hour,
+            video_mbps, codec, resolution, has_language}, candidates: [{title, indexer, tier,
+            codec, size_gb, gb_per_hour, video_mbps, floor, clean, has_language, seeders,
+            app_says, blocked, choosable, best, notes, token}]}
+        '400': { description: Bad kind, id or season }
+        '502': { description: The search did not finish }
+        '503': { description: The app is not configured }
+
+  /api/media/better/choose:
+    post:
+      summary: Ask the Download Doctor to grab, import and check one candidate
+      description: >-
+        Writes `better_copy` to the hub's overrides file. The Doctor's hourly compact run
+        takes it before its own picks: searches again, finds the release by info hash or
+        title, grabs it, follows the download to a verified import and checks the files.
+        Owner only.
+      tags: [Media Ingest]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [key, token]
+              properties:
+                key: { type: string, example: "sonarr:9:1" }
+                token: { type: string }
+      responses:
+        '200': { description: "{success, key, release, message}" }
+        '409': { description: Unknown or old search, a release that can't be chosen, or the Doctor is off }
+        '500': { description: The overrides file could not be written (re-run the installer) }
+
+  /api/media/better/status:
+    get:
+      summary: What happened to each chosen copy and Retry
+      description: >-
+        Joins the hub's requests with the Doctor's results: waiting (not taken yet),
+        working (downloading), done (replaced), failed, or note. Owner only.
+      tags: [Media Ingest]
+      responses:
+        '200': { description: "{mode, inflight, items: {<key>: {release, state, detail, updated}}}" }
+
+  /api/media/blocklist:
+    get:
+      summary: Radarr's and Sonarr's blocklists, newest first
+      description: >-
+        The newest 50 entries of each app, with the film or season they belong to and the
+        Doctor key a Retry uses. Cached for 5 minutes (`refresh=1` reads again). Owner only.
+      tags: [Media Ingest]
+      parameters:
+        - { name: refresh, in: query, schema: { type: string, enum: ['1'] } }
+      responses:
+        '200': { description: "{configured, errors, items: [{app, id, key, title, release, message, date, indexer}]}" }
+
+  /api/media/blocklist/retry:
+    post:
+      summary: Retry one blocklisted release
+      description: >-
+        Writes a `better_copy` request with the blocklist id; on its next run the Doctor
+        removes the entry, finds the release again, grabs it and checks the import.
+        Owner only.
+      tags: [Media Ingest]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [app, id]
+              properties:
+                app: { type: string, enum: [radarr, sonarr] }
+                id: { type: integer }
+      responses:
+        '200': { description: "{success, key, release, message}" }
+        '400': { description: Bad app or id }
+        '404': { description: The entry is not on the blocklist any more }
+        '409': { description: The Doctor is off }
+        '502': { description: The blocklist could not be read }
+
   /api/media/indexers/scoreboard:
     get:
       summary: Indexer scoreboard and suggested priorities
