@@ -1450,7 +1450,7 @@ paths:
               type: object
               required: [target]
               properties:
-                target: { type: string, enum: [torrents_seeded, qbit_logs, docker_prune, old_dumps] }
+                target: { type: string, enum: [torrents_seeded, qbit_logs, docker_prune, old_dumps, recycle_verified] }
       responses:
         '200':
           description: Cleanup finished with count and freed bytes

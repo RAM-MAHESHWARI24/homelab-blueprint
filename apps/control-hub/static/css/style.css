@@ -2257,7 +2257,8 @@ td.ledger-cell-group {
 }
 
 .profiles-detail summary,
-.profiles-details > summary {
+.profiles-details > summary,
+.recycle-titles > summary {
   min-height: 44px;
   display: flex;
   align-items: center;

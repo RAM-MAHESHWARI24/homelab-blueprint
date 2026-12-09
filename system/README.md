@@ -60,7 +60,7 @@ checkout stays clean during updates and re-running the installer preserves pinne
 
 ### `helpers/homelab-storage-ops`
 
-Installed to `/usr/local/sbin/homelab-storage-ops` with the Control Hub (`NOPASSWD: /usr/local/sbin/homelab-storage-ops *`). It reads configured paths strictly from `/etc/homelab/control-hub.env` (never accepts arbitrary paths) so the Control Hub can inspect physical drive SMART health (`lsblk` + `smartctl -H -A -j`), count rotated qBittorrent logs / excess old local dumps, and clean only allow-listed `qbit_logs` or excess `old_dumps`.
+Installed to `/usr/local/sbin/homelab-storage-ops` with the Control Hub (`NOPASSWD: /usr/local/sbin/homelab-storage-ops *`). It reads configured paths strictly from `/etc/homelab/control-hub.env` (never accepts arbitrary paths) so the Control Hub can inspect physical drive SMART health (`lsblk` + `smartctl -H -A -j`), count rotated qBittorrent logs / excess old local dumps, and clean only allow-listed `qbit_logs` or excess `old_dumps`. It also reports the media recycle bin (`<HDD_DATA>/media/.recycle`, or `MEDIA_RECYCLE_DIR`) title by title, and `clean recycle_verified` deletes only the titles whose every video has a replacement in the library (a folder of the same name, the same `SxxEyy` for episodes). It never follows symlinks, and it counts a file that is still hard-linked from a seeding torrent as freeing nothing.
 
 ### `helpers/homelab-config-apply`
 

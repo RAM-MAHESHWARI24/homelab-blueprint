@@ -112,7 +112,7 @@ export function setBackupVisibilityCallback(fn) {
 
 function formatTb(gb) {
   if (typeof gb !== "number" || Number.isNaN(gb)) return "Unknown";
-  return gb >= 1024 ? `${(gb / 1024).toFixed(2)} TB` : `${gb.toFixed(1)} GB`;
+  return gb >= 1000 ? `${(gb / 1000).toFixed(2)} TB` : `${gb.toFixed(1)} GB`;
 }
 
 function updateSyncUiState(syncing) {
@@ -392,7 +392,7 @@ async function openRemoteModal() {
 }
 
 function gb(bytes) {
-  return typeof bytes === "number" ? `${(bytes / 1024 ** 3).toFixed(1)} GB` : "unknown";
+  return typeof bytes === "number" ? `${(bytes / 1e9).toFixed(1)} GB` : "unknown";
 }
 
 async function testRemote() {

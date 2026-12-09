@@ -41,8 +41,8 @@ function formatBytes(bytes) {
   const units = ["B", "KB", "MB", "GB", "TB"];
   let val = bytes;
   let idx = 0;
-  while (val >= 1024 && idx < units.length - 1) {
-    val /= 1024;
+  while (val >= 1000 && idx < units.length - 1) {   // decimal, as drives are labelled
+    val /= 1000;
     idx += 1;
   }
   const digits = idx === 0 ? 0 : (val >= 100 ? 1 : 2);
@@ -51,7 +51,7 @@ function formatBytes(bytes) {
 
 function formatGb(gb) {
   if (typeof gb !== "number" || Number.isNaN(gb)) return "Unknown";
-  return gb >= 1024 ? `${(gb / 1024).toFixed(2)} TB` : `${gb.toFixed(1)} GB`;
+  return gb >= 1000 ? `${(gb / 1000).toFixed(2)} TB` : `${gb.toFixed(1)} GB`;
 }
 
 function isEditingSchedule() {
