@@ -180,6 +180,45 @@ class TestStorageHub(unittest.TestCase):
                 bad = self.client.post("/api/storage/cleanup", headers=self.headers, json={"target": "rm_root"})
                 self.assertEqual(bad.status_code, 400)
 
+                # Without the root helper the recycle bin is neither listed nor touched.
+                self.assertNotIn("recycle_verified", by_id)
+                rb = self.client.post("/api/storage/cleanup", headers=self.headers, json={"target": "recycle_verified"})
+                self.assertEqual(rb.status_code, 403)
+
+    def test_recycle_bin_row_and_cleanup_go_through_the_helper(self) -> None:
+        scan = {"ok": True, "qbit_logs": {"count": 0, "bytes": 0}, "old_dumps": {"count": 0, "bytes": 0},
+                "recycle": {"present": True, "path": "/data/media/.recycle", "title_count": 2,
+                            "bytes": 9_000_000_000, "frees_bytes": 8_000_000_000,
+                            "verified_bytes": 7_000_000_000, "verified_frees_bytes": 6_000_000_000, "unverified": 1,
+                            "titles": [{"title": "Khauf (2022)", "files": 16, "videos": 8, "bytes": 7_000_000_000,
+                                        "frees_bytes": 6_000_000_000, "verified": True, "reason": None, "newest": 1796808901},
+                                       {"title": "Old Show (2001)", "files": 1, "videos": 1, "bytes": 2_000_000_000,
+                                        "frees_bytes": 2_000_000_000, "verified": False,
+                                        "reason": "not in the library (deleted on purpose?)", "newest": 1796808901}]}}
+        calls = []
+
+        def helper(*args, timeout=15):
+            calls.append((args, timeout))
+            if args == ("scan",):
+                return scan
+            return {"ok": True, "target": "recycle_verified", "deleted_count": 16, "freed_bytes": 6_000_000_000,
+                    "titles": ["Khauf (2022)"], "message": "Removed 1 title(s)"}
+
+        with mock.patch.object(storage_hub, "_run_storage_helper", side_effect=helper), \
+             mock.patch.object(storage_hub, "_eligible_finished_torrents", return_value=([], None)), \
+             mock.patch.object(storage_hub, "_scan_docker_reclaimable", return_value={"available": False, "total_bytes": 0}):
+            row = {c["id"]: c for c in storage_hub._build_cleanup_suggestions()}["recycle_verified"]
+            self.assertTrue(row["actionable"])
+            self.assertEqual(row["count"], 1)
+            self.assertEqual(row["size_bytes"], 7_000_000_000)
+            self.assertEqual(row["frees_bytes"], 6_000_000_000)
+            self.assertIn("1 title(s) without one stay", row["description"])
+            self.assertEqual([t["title"] for t in row["titles"]], ["Khauf (2022)", "Old Show (2001)"])
+            res = self.client.post("/api/storage/cleanup", headers=self.headers, json={"target": "recycle_verified"})
+            self.assertEqual(res.status_code, 200)
+            self.assertEqual(res.get_json()["titles"], ["Khauf (2022)"])
+            self.assertIn((("clean", "recycle_verified"), 300), calls)
+
 
 if __name__ == "__main__":
     unittest.main()

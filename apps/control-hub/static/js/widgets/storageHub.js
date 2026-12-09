@@ -22,15 +22,15 @@ const cleanupTbody = $("storage-cleanup-tbody");
 
 function formatGbSize(gb) {
   if (typeof gb !== "number" || Number.isNaN(gb)) return "Unavailable";
-  if (gb >= 1024) return `${(gb / 1024).toFixed(2)} TB`;
+  if (gb >= 1000) return `${(gb / 1000).toFixed(2)} TB`;
   return `${gb.toFixed(2)} GB`;
 }
 
 function formatBytesHuman(bytes) {
   if (typeof bytes !== "number" || Number.isNaN(bytes) || bytes <= 0) return "0 MB";
-  const gb = bytes / (1024 ** 3);
+  const gb = bytes / 1e9;   // decimal, as drives are labelled
   if (gb >= 1) return `${gb.toFixed(2)} GB`;
-  return `${(bytes / (1024 ** 2)).toFixed(1)} MB`;
+  return `${(bytes / 1e6).toFixed(1)} MB`;
 }
 
 function renderForecast(forecasts) {
@@ -150,6 +150,22 @@ function renderSmart(smart) {
   }).join("");
 }
 
+function recycleDetails(item) {
+  const titles = Array.isArray(item.titles) ? item.titles : [];
+  if (!titles.length) return "";
+  const linked = (Number(item.size_bytes) || 0) - (Number(item.frees_bytes) || 0);
+  const note = linked > 0
+    ? `<div class="text-muted">${escapeHtml(formatBytesHuman(linked))} of it is still hard-linked from torrents that are seeding, so deleting it here frees only ${escapeHtml(formatBytesHuman(Number(item.frees_bytes) || 0))}.</div>`
+    : "";
+  const rows = titles.map((t) => {
+    const age = t.newest ? new Date(t.newest * 1000).toLocaleDateString() : "";
+    const status = t.verified ? "✓ replacement in the library" : `kept: ${t.reason || "no replacement found"}`;
+    return `<li><span class="font-mono">${escapeHtml(formatBytesHuman(Number(t.bytes) || 0))}</span>
+      ${escapeHtml(t.title)} <span class="text-muted">· ${escapeHtml(`${t.videos} video(s)`)}${age ? ` · ${escapeHtml(age)}` : ""} · ${escapeHtml(status)}</span></li>`;
+  }).join("");
+  return `${note}<details class="recycle-titles"><summary>What's in it (${titles.length})</summary><ul>${rows}</ul></details>`;
+}
+
 function renderCleanup(items) {
   const rows = Array.isArray(items) ? items : [];
   const totalBytes = rows.reduce((sum, item) => sum + (Number(item.size_bytes) || 0), 0);
@@ -167,7 +183,8 @@ function renderCleanup(items) {
   cleanupTbody.innerHTML = rows.map((item) => {
     const canRun = Boolean(item.actionable);
     const sizeText = formatBytesHuman(Number(item.size_bytes) || 0);
-    const reasonHtml = item.reason ? `<div class="text-muted">${escapeHtml(item.reason)}</div>` : "";
+    const reasonHtml = (item.reason ? `<div class="text-muted">${escapeHtml(item.reason)}</div>` : "")
+      + (item.id === "recycle_verified" ? recycleDetails(item) : "");
     return `
       <tr class="service-row">
         <td>
