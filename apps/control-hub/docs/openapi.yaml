@@ -1594,20 +1594,52 @@ paths:
   /api/updates/self-update:
     post:
       summary: Self-update Control Hub and Blueprint release checkout
-      description: Checks out the release tag and re-applies installer config via homelab-update (hidden in standalone mode).
+      description: >-
+        Checks out the release tag (Stable channel), or the newest develop commit whose GitHub Actions
+        checks all passed (Develop channel), and re-applies installer config via homelab-update
+        (hidden in standalone mode). The helper re-checks the commit and its checks itself.
       tags: [Services]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                tag: {type: string, description: "Stable channel: release tag vX.Y.Z (default: latest)"}
+                channel: {type: string, enum: [stable, develop]}
+                commit: {type: string, description: "Develop channel: must equal the newest green develop commit the hub reports"}
+                allow_branch_switch: {type: boolean, description: "The owner confirmed moving the checkout off its current branch"}
       responses:
         '202':
           description: Self-update job started
+        '400':
+          description: Bad tag, or the channel is not Develop
+        '409':
+          description: The commit is not the newest develop commit with passing checks, or another job is running
 
   /api/updates/policy:
     post:
-      summary: Toggle automatic patch-only updates
-      description: Saves auto-patch policy (`auto_patch` boolean; majors and minors are never auto-applied).
+      summary: Toggle automatic patch-only updates and set the Blueprint channel
+      description: >-
+        Saves `auto_patch` (boolean; majors and minors are never auto-applied) and/or `channel`
+        (`stable` follows release tags, `develop` follows develop commits whose GitHub Actions checks
+        all passed). Choosing `develop` looks up develop's newest green commit right away.
       tags: [Services]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                auto_patch: {type: boolean}
+                channel: {type: string, enum: [stable, develop]}
       responses:
         '200':
           description: Updated policy state
+        '400':
+          description: Neither field given, or a bad value
 
   /api/updates/job:
     get:

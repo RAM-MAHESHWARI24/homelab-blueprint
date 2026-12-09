@@ -740,5 +740,97 @@ class TestTeardownAndPackagingStandards(unittest.TestCase):
             shutil.rmtree(tmp, ignore_errors=True)
 
 
+    def test_homelab_update_helper_develop_channel(self):
+        """TC-UPDATE-HELPER-02: develop channel moves only to a green origin/develop commit, guards branches, rolls back"""
+        import importlib.util
+        from importlib.machinery import SourceFileLoader
+
+        helper_path = REPO_ROOT / "system" / "helpers" / "homelab-update"
+        loader = SourceFileLoader("homelab_update_helper_dev", str(helper_path))
+        spec = importlib.util.spec_from_loader("homelab_update_helper_dev", loader)
+        helper = importlib.util.module_from_spec(spec)
+        loader.exec_module(helper)
+
+        tmp = Path(tempfile.mkdtemp(prefix="homelab_upd_dev_"))
+
+        def git(cwd, *args):
+            res = subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
+                                 cwd=str(cwd), capture_output=True, text=True, timeout=60)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            return res.stdout.strip()
+
+        def commit(work, exit_code, msg):
+            (work / "setup").mkdir(exist_ok=True)
+            (work / "setup" / "server.py").write_text(f"import sys\nsys.exit({exit_code})\n", encoding="utf-8")
+            (work / "notes.txt").write_text(msg, encoding="utf-8")
+            git(work, "add", "-A")
+            git(work, "commit", "-q", "-m", msg)
+            git(work, "push", "-q", "origin", "HEAD:develop")
+            return git(work, "rev-parse", "HEAD")
+
+        saved = (helper.CONFIG_JSON, helper._schedule_hub_restart, helper._github_repo, helper.shutil.which)
+        old_env = os.environ.get("HOMELAB_INSTALL_DIR")
+        try:
+            origin, work, install = tmp / "origin.git", tmp / "work", tmp / "install"
+            git(tmp, "init", "-q", "--bare", str(origin))
+            git(tmp, "init", "-q", str(work))
+            git(work, "remote", "add", "origin", str(origin))
+            base = commit(work, 0, "base")
+            git(tmp, "clone", "-q", "-b", "develop", str(origin), str(install))
+            good = commit(work, 0, "good")
+            bad = commit(work, 1, "setup breaks")
+
+            config_json = tmp / "config.json"
+            config_json.write_text("{}", encoding="utf-8")
+            restarts = []
+            helper.CONFIG_JSON = config_json
+            helper._schedule_hub_restart = lambda: restarts.append(1)
+            helper._github_repo = lambda _dir: "owner/repo"
+            real_which = saved[3]
+            helper.shutil.which = lambda name: None if name == "python3" else real_which(name)
+            os.environ["HOMELAB_INSTALL_DIR"] = str(install)
+            green = lambda repo, sha: [{"status": "completed", "conclusion": "success"}]  # noqa: E731
+            running = lambda repo, sha: [{"status": "in_progress", "conclusion": None}]  # noqa: E731
+
+            with self.assertRaisesRegex(helper.UpdateError, "full 40-character"):
+                helper.self_update_develop("abc123", check_runs=green)
+            with self.assertRaisesRegex(helper.UpdateError, "not all passed"):
+                helper.self_update_develop(good, check_runs=running)
+            with self.assertRaisesRegex(helper.UpdateError, "not on origin/develop"):
+                helper.self_update_develop("f" * 40, check_runs=green)
+
+            res = helper.self_update_develop(good, check_runs=green)
+            self.assertTrue(res["ok"] and res["changed"], res)
+            self.assertEqual(git(install, "rev-parse", "HEAD"), good)
+            self.assertEqual(git(install, "symbolic-ref", "--short", "HEAD"), "develop")
+            self.assertEqual(restarts, [1])
+
+            with self.assertRaisesRegex(helper.UpdateError, "older than the running"):
+                helper.self_update_develop(base, check_runs=green)
+
+            # Setup fails on the next commit: the develop branch goes back to the good commit
+            res = helper.self_update_develop(bad, check_runs=green)
+            self.assertFalse(res["ok"])
+            self.assertTrue(res["rolled_back"])
+            self.assertEqual(git(install, "rev-parse", "HEAD"), good)
+            self.assertEqual(git(install, "symbolic-ref", "--short", "HEAD"), "develop")
+
+            # On another branch the owner must confirm leaving it
+            git(install, "checkout", "-q", "-b", "local-test")
+            fixed = commit(work, 0, "fixed")
+            with self.assertRaisesRegex(helper.UpdateError, "on branch 'local-test'"):
+                helper.self_update_develop(fixed, check_runs=green)
+            res = helper.self_update_develop(fixed, allow_switch=True, check_runs=green)
+            self.assertTrue(res["ok"], res)
+            self.assertEqual(git(install, "rev-parse", "HEAD"), fixed)
+        finally:
+            helper.CONFIG_JSON, helper._schedule_hub_restart, helper._github_repo, helper.shutil.which = saved
+            if old_env is None:
+                os.environ.pop("HOMELAB_INSTALL_DIR", None)
+            else:
+                os.environ["HOMELAB_INSTALL_DIR"] = old_env
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
 if __name__ == "__main__":
     unittest.main()

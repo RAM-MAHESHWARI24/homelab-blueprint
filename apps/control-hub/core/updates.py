@@ -155,11 +155,16 @@ def running_containers() -> Optional[List[Dict]]:
     return sorted(out, key=lambda x: (x["project"], x["container"]))
 
 
-def fetch_latest(repo: str, timeout: int = 10) -> Dict:
+def _gh_headers() -> Dict[str, str]:
     headers = {"User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"}
     token = os.getenv("GITHUB_TOKEN")
     if token:
         headers["Authorization"] = f"Bearer {token}"
+    return headers
+
+
+def fetch_latest(repo: str, timeout: int = 10) -> Dict:
+    headers = _gh_headers()
     try:
         r = requests.get(f"https://api.github.com/repos/{repo}/releases/latest", headers=headers, timeout=timeout)
     except requests.RequestException as exc:
@@ -169,6 +174,75 @@ def fetch_latest(repo: str, timeout: int = 10) -> Dict:
         return {"error": msg}
     d = r.json()
     return {"tag": d.get("tag_name"), "published": (d.get("published_at") or "")[:10], "url": d.get("html_url")}
+
+
+# ---------------------------------------------------------------- develop channel
+
+DEVELOP_LOOKBACK = 6
+PASSED_CONCLUSIONS = {"success", "skipped", "neutral"}
+
+
+def checks_passed(runs: List[Dict]) -> bool:
+    """Same rule as the homelab-update helper: at least one run, all finished, none failed."""
+    return bool(runs) and all(
+        r.get("status") == "completed" and r.get("conclusion") in PASSED_CONCLUSIONS for r in runs
+    )
+
+
+def _gh_get(path: str, timeout: int = 10):
+    r = requests.get(f"https://api.github.com{path}", headers=_gh_headers(), timeout=timeout)
+    if r.status_code != 200:
+        raise RuntimeError("rate limited by GitHub, try later" if r.status_code in (403, 429) else f"HTTP {r.status_code}")
+    return r.json()
+
+
+def fetch_develop(repo: str, get=None) -> Dict:
+    """The newest develop commit whose GitHub Actions checks all passed, and the newer ones still pending."""
+    get = get or _gh_get
+    try:
+        commits = get(f"/repos/{repo}/commits?sha=develop&per_page={DEVELOP_LOOKBACK}")
+        newer: List[Dict] = []
+        for c in commits if isinstance(commits, list) else []:
+            sha = str(c.get("sha") or "")
+            info = c.get("commit") or {}
+            item = {"sha": sha, "short": sha[:7],
+                    "message": str(info.get("message") or "").split("\n", 1)[0][:120],
+                    "date": str((info.get("committer") or {}).get("date") or "")[:16].replace("T", " "),
+                    "url": c.get("html_url")}
+            runs = (get(f"/repos/{repo}/commits/{sha}/check-runs?per_page=100") or {}).get("check_runs") or []
+            if checks_passed(runs):
+                return {"green": item, "newer": newer}
+            failed = any(r.get("status") == "completed" and r.get("conclusion") not in PASSED_CONCLUSIONS for r in runs)
+            newer.append({**item, "state": "failed" if failed else "running"})
+        return {"green": None, "newer": newer, "error": f"no commit with passing checks in the last {DEVELOP_LOOKBACK}"}
+    except (requests.RequestException, RuntimeError, ValueError, AttributeError) as exc:
+        return {"error": str(exc)[:160]}
+
+
+def develop_row(cache: Dict, helper_status: Dict) -> Dict:
+    """The Blueprint row when the owner follows develop: running commit vs the newest green one."""
+    dev = cache.get("develop") or {}
+    head = str(helper_status.get("head") or "")
+    green = dev.get("green") or {}
+    row = {"container": "control-hub", "project": "homelab-blueprint", "service": None, "image": None,
+           "image_name": "Homelab Blueprint (develop channel)", "current": head[:7] or None,
+           "repo": None, "latest": green.get("short"), "latest_sha": green.get("sha"),
+           "latest_message": green.get("message"), "published": green.get("date"),
+           "release_url": green.get("url"), "command": None, "channel": "develop"}
+    if dev.get("error") and not green:
+        row.update(kind="error", reason=dev["error"])
+    elif not green:
+        row.update(kind="unknown", reason="Not checked yet")
+    elif not head:
+        row.update(kind="unknown", reason="Running commit unknown (update helper not installed)")
+    elif head == green.get("sha"):
+        row.update(kind="up_to_date", reason=None)
+    elif any(n.get("sha") == head for n in dev.get("newer") or []):
+        row.update(kind="newer_than_release", reason="Running a develop commit newer than the newest one with passing checks")
+    else:
+        row.update(kind="update", reason=None)
+    row["kind_text"] = "Develop commit with passing checks" if row["kind"] == "update" else KIND_TEXT.get(row["kind"], row["kind"])
+    return row
 
 
 # ---------------------------------------------------------------- cache + report
@@ -191,21 +265,26 @@ def save_cache(path: Path, data: Dict) -> None:
         pass
 
 
-def refresh(cache_path: Path, containers: List[Dict], extra_repos: List[str], fetch=None, now: Optional[float] = None) -> Dict:
-    """Fetches the newest release of every repo the running images map to."""
+def refresh(cache_path: Path, containers: List[Dict], extra_repos: List[str], fetch=None, now: Optional[float] = None,
+            develop_repo: Optional[str] = None, fetch_dev=None) -> Dict:
+    """Fetches the newest release of every repo the running images map to (and develop's newest green commit)."""
     fetcher = fetch or fetch_latest
     repos = sorted({r for c in containers if (r := source_for(split_image(c["image"])[0])[0])} | set(extra_repos))
     data = {"checked_at": now or time.time(), "repos": {repo: fetcher(repo) for repo in repos}}
+    if develop_repo:
+        data["develop"] = (fetch_dev or fetch_develop)(develop_repo)
     save_cache(cache_path, data)
     return data
 
 
-def refresh_if_due(cache_path: Path, containers: List[Dict], extra_repos: List[str], force: bool = False) -> Dict:
+def refresh_if_due(cache_path: Path, containers: List[Dict], extra_repos: List[str], force: bool = False,
+                   develop_repo: Optional[str] = None) -> Dict:
     with _lock:
         cache = load_cache(cache_path)
         age = time.time() - float(cache.get("checked_at") or 0)
-        if (force and age >= MIN_MANUAL_INTERVAL) or age >= CHECK_EVERY_SECONDS:
-            cache = refresh(cache_path, containers, extra_repos)
+        missing_dev = bool(develop_repo) and "develop" not in cache
+        if (force and age >= MIN_MANUAL_INTERVAL) or age >= CHECK_EVERY_SECONDS or (force and missing_dev):
+            cache = refresh(cache_path, containers, extra_repos, develop_repo=develop_repo)
         return cache
 
 
@@ -260,11 +339,12 @@ def report(containers: List[Dict], cache: Dict, self_row: Optional[Dict] = None)
 
 
 def load_policy(path: Path) -> Dict:
-    default = {"auto_patch": False, "last_auto_run": None, "last_auto_summary": None}
+    default = {"auto_patch": False, "channel": "stable", "last_auto_run": None, "last_auto_summary": None}
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         if isinstance(data, dict):
             default["auto_patch"] = bool(data.get("auto_patch", False))
+            default["channel"] = "develop" if data.get("channel") == "develop" else "stable"
             default["last_auto_run"] = data.get("last_auto_run")
             default["last_auto_summary"] = data.get("last_auto_summary")
     except (OSError, ValueError):
@@ -275,6 +355,7 @@ def load_policy(path: Path) -> Dict:
 def save_policy(path: Path, policy: Dict) -> Dict:
     clean = {
         "auto_patch": bool(policy.get("auto_patch", False)),
+        "channel": "develop" if policy.get("channel") == "develop" else "stable",
         "last_auto_run": policy.get("last_auto_run"),
         "last_auto_summary": policy.get("last_auto_summary"),
     }
