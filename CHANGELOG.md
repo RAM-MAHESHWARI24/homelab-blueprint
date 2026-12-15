@@ -4,6 +4,8 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-12-15
+
 ### Added
 - **Control Hub: Blueprint update channel.** The Updates card has **Blueprint channel: Stable / Develop**. Stable follows release tags as before. Develop offers the newest develop commit whose GitHub Actions checks all passed (newer commits still running or failed are listed, not offered), and **Update** moves the server to it through `homelab-update`. The helper checks again, as root, that the commit is on `origin/develop`, is newer than what runs, and passed its checks, then fast-forwards the `develop` branch (or moves a detached checkout), re-applies setup and restarts the hub. If that fails, it puts the old commit and branch back. Moving the checkout off a named branch, for example to a release tag while on `develop`, now asks first; the helper refuses it without `--allow-branch-switch`.
 - **Control Hub: choose a better copy.** Each Library Insights row has **Choose a better copy**: the hub runs Radarr's or Sonarr's release search (it never grabs) and ranks every release that holds the whole film or season, including those the app rejects for size or an equal score, by a clean picture (the bitrate floors of **Low picture quality**), the second language, seeders, then the smallest size per hour. **Use this copy** hands the release to the Download Doctor, which grabs it on its next hourly run, follows it to a verified import (Sonarr seasons and now Radarr films) and checks the files; a chosen copy may be bigger than the old one. New endpoints: `POST /api/media/better/search`, `POST /api/media/better/choose`, `GET /api/media/better/status`.
