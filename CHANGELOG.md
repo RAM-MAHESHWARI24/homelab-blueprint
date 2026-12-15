@@ -4,6 +4,9 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Documentation
+- Added [Media Library Linking, Hygiene & Space Optimization Guide](docs/MEDIA_LIBRARY_INTEGRITY.md) (cross-linked from [docs/README.md](docs/README.md), [STORAGE_AND_HARDLINKS.md](docs/STORAGE_AND_HARDLINKS.md), and [SMB_PLAYBACK_WITH_NOVA.md](docs/SMB_PLAYBACK_WITH_NOVA.md)) covering root causes of unlinked/orphaned media folders, non-destructive `*arr` path recovery, space optimization workflows, and single-writer prevention guardrails.
+
 ## [2.3.0] - 2026-12-15
 
 ### Added
