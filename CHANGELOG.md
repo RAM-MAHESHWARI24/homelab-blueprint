@@ -61,6 +61,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 - The schema migrator adds `MEDIA_PROFILES=off` to an existing install's `mediaserver.env`: an upgraded server keeps its current profiles until its owner runs `profiles migrate`.
 
 ### Fixed
+- Control Hub disk fill forecast and `disk_forecast` alert: Library Insights, the `disk_forecast` alert collector, and the monthly report queried `storage_history.json` under `HDD_DATA` (such as `/mnt/hdd/data`) while System Vitals recorded samples under the resolved mount root (`/mnt/hdd`), leaving the forecast stuck at *"Collecting disk usage history"*. All callers now resolve the mount root consistently, `compute_fill_forecast()` also falls back across mount/data-dir variants, and the background telemetry worker keeps `storage_history.json` populated every 6 hours even when no dashboard tab is open.
 - Control Hub library insights: a picture bitrate just under its floor reads "just under 1.0 Mbps" instead of "about 1.0 Mbps; clean needs 1.0 Mbps or more".
 - Control Hub library insights read Sonarr's runtime under an hour (`43:15`) correctly. It was taken as unreadable, so every episode used the series' nominal runtime, which skewed MB/min for specials and short episodes.
 - Download Doctor compact replacement: a release whose files fail the import check (seen live: a "Season 02" pack holding season 3) is now removed and blocklisted at once. Before, it stayed in the queue, was held again every hour, and blocked all compacting for up to 7 days.

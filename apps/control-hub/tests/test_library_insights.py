@@ -411,6 +411,41 @@ class TestEndpoints(unittest.TestCase):
         with mock.patch.object(w, "DOCTOR_STATUS_FILE", str(folder / "status.json")):
             self.assertEqual([a["hash"] for a in w.doctor_actions()], ["aa"])
 
+    def test_forecast_resolves_mount_root_for_data_subdir(self):
+        from core import storage_sizes
+        from widgets import alerts as alerts_widget
+
+        folder = Path(self.tmp.name)
+        hist = str(folder / "storage_history.json")
+        now = time.time()
+        total = 1000 * 10**9
+        # Simulate system_vitals recording against mount root while HDD_DATA is <mount>/data
+        mount_root = str(folder)
+        data_dir = str(folder / "data")
+        storage_sizes.record_storage_sample(hist, mount_root, 850 * 10**9, total, now_ts=now - 5 * 86400)
+        fake_du = type("DU", (), {"total": total, "used": 900 * 10**9, "free": 100 * 10**9})()
+
+        with mock.patch.object(w, "STORAGE_HISTORY_FILE", hist), \
+             mock.patch.object(w, "HDD_DATA", data_dir), \
+             mock.patch.object(w, "_downloads_left", return_value=0), \
+             mock.patch.object(storage_sizes, "resolve_data_mount", return_value=(mount_root, True)), \
+             mock.patch.object(w.shutil, "disk_usage", return_value=fake_du):
+            fc = w._forecast()
+        self.assertTrue(fc["ready"])
+        self.assertEqual(fc["mount"], data_dir)
+        self.assertAlmostEqual(fc["daily_delta_gb"], 10.0, places=1)
+        self.assertAlmostEqual(fc["days_until_full"], 10.0, places=1)
+
+        with mock.patch.object(alerts_widget, "STORAGE_HISTORY_FILE", hist), \
+             mock.patch.object(alerts_widget, "HDD_DATA", data_dir), \
+             mock.patch.object(alerts_widget, "_read_doctor_status", return_value={}), \
+             mock.patch.object(mp, "read_status", return_value=None), \
+             mock.patch.object(mp, "_apps", return_value={}), \
+             mock.patch.object(storage_sizes, "resolve_data_mount", return_value=(mount_root, True)), \
+             mock.patch.object(alerts_widget.shutil, "disk_usage", return_value=fake_du):
+            conds = alerts_widget.collect_media({"rules": {"disk_forecast": {"enabled": True, "days": 30}}}, {})
+        self.assertEqual([c.rule for c in conds], ["disk_forecast"])
+
 
 if __name__ == "__main__":
     unittest.main()
