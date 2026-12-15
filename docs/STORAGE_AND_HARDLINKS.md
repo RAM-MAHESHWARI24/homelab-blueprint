@@ -47,3 +47,6 @@ services:
 * **Sonarr:** Root Folder: `/data/media/tv`, Category: `tv`
 * **Radarr:** Root Folder: `/data/media/movies`, Category: `movies`
 * In Sonarr/Radarr: Ensure **"Use Hardlinks instead of Copy"** is enabled under Media Management.
+
+## 5. Keeping Disk & App Links Synchronized
+Never run external renamers (such as tinyMediaManager) or drop files manually inside `/mnt/hdd/data/media/` over SMB—doing so breaks Radarr/Sonarr DB paths and strands unlinked media on disk. See **[Media Library Linking, Hygiene & Space Optimization](MEDIA_LIBRARY_INTEGRITY.md)** for root causes, safe recovery without re-downloading, and prevention rules.

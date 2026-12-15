@@ -65,5 +65,6 @@ The Control Hub shows what each TV is playing (**Overview → Live Activity**), 
 ## Related
 
 * [Release profiles and dual audio](MEDIA_RELEASE_PROFILES.md)
+* [Media library linking, hygiene & optimization](MEDIA_LIBRARY_INTEGRITY.md)
 * [Low-power direct play](HASWELL_DIRECT_PLAY_GUIDE.md)
 * [mediaserver module README](../apps/mediaserver/README.md)
