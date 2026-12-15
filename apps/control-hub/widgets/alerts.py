@@ -130,8 +130,10 @@ def collect_media(config: dict, state: dict) -> list:
             out += alerts.collect_imports(media_profiles.recent_imports(), state, language)
     if HDD_DATA and _rule_on(config, "disk_forecast"):
         try:
-            du = shutil.disk_usage(HDD_DATA)
-            forecast = storage_sizes.compute_fill_forecast(STORAGE_HISTORY_FILE, HDD_DATA, du.used, du.total)
+            data_mount, mount_exists = storage_sizes.resolve_data_mount(HDD_DATA)
+            probe_path = data_mount if mount_exists else HDD_DATA
+            du = shutil.disk_usage(probe_path)
+            forecast = storage_sizes.compute_fill_forecast(STORAGE_HISTORY_FILE, data_mount, du.used, du.total)
             out += alerts.collect_disk_forecast(config, forecast, HDD_DATA)
         except OSError:
             pass

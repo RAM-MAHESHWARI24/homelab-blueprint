@@ -109,11 +109,13 @@ def _settings() -> Dict[str, str]:
 def _forecast() -> Optional[Dict[str, Any]]:
     if not HDD_DATA:
         return None
+    data_mount, mount_exists = storage_sizes.resolve_data_mount(HDD_DATA)
+    probe_path = data_mount if mount_exists else HDD_DATA
     try:
-        du = shutil.disk_usage(HDD_DATA)
+        du = shutil.disk_usage(probe_path)
     except OSError:
         return None
-    f = storage_sizes.compute_fill_forecast(STORAGE_HISTORY_FILE, HDD_DATA, du.used, du.total) or {}
+    f = storage_sizes.compute_fill_forecast(STORAGE_HISTORY_FILE, data_mount, du.used, du.total) or {}
     left = _downloads_left()
     return dict(f, mount=HDD_DATA, free_gb=round(du.free / 1e9, 1), used_percent=round(100.0 * du.used / du.total, 1),
                 downloads_left_gb=round(left / 1e9, 1) if left is not None else None,

@@ -28,9 +28,11 @@ from config import (
     QBITTORRENT_PASS,
     QBITTORRENT_URL,
     QBITTORRENT_USER,
+    STORAGE_HISTORY_FILE,
 )
 from core import smb_activity
 from core.metrics_history import record_sample as record_history_sample
+from core.storage_sizes import record_storage_sample
 
 VIRTUAL_NIC_PREFIXES = (
     "docker",
@@ -784,6 +786,7 @@ def telemetry_worker():
 
     watched_devs = {d for d in (DETECTED_DATA_DEV, DETECTED_ROOT_DEV) if d}
     prev_sectors = _read_disk_sectors(watched_devs)
+    last_storage_sample_ts = 0.0
 
     while True:
         try:
@@ -1052,6 +1055,13 @@ def telemetry_worker():
                     "disk_io_mbs": collective_storage_mbs,
                     "pool_used_gb": pool_used_gb,
                 }, now_ts=now)
+                if now - last_storage_sample_ts >= 21600.0:
+                    last_storage_sample_ts = now
+                    root_du = shutil.disk_usage("/")
+                    record_storage_sample(STORAGE_HISTORY_FILE, "/", root_du.used, root_du.total, now_ts=now)
+                    if DETECTED_DATA_MOUNT and os.path.exists(DETECTED_DATA_MOUNT):
+                        data_du = shutil.disk_usage(DETECTED_DATA_MOUNT)
+                        record_storage_sample(STORAGE_HISTORY_FILE, DETECTED_DATA_MOUNT, data_du.used, data_du.total, now_ts=now)
             except Exception:
                 pass
 

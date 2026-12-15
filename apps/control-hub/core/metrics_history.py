@@ -257,15 +257,18 @@ def compute_monthly_insights(
     # Storage 30-day forecast/delta
     forecast: dict[str, Any] = {"ready": False}
     try:
-        if config.HDD_DATA and os.path.exists(config.HDD_DATA):
-            du = shutil.disk_usage(config.HDD_DATA)
-            forecast = storage_sizes.compute_fill_forecast(
-                config.STORAGE_HISTORY_FILE,
-                config.HDD_DATA,
-                du.used,
-                du.total,
-                now_ts=now,
-            )
+        if config.HDD_DATA:
+            data_mount, exists = storage_sizes.resolve_data_mount(config.HDD_DATA)
+            probe_path = data_mount if exists else config.HDD_DATA
+            if os.path.exists(probe_path):
+                du = shutil.disk_usage(probe_path)
+                forecast = storage_sizes.compute_fill_forecast(
+                    config.STORAGE_HISTORY_FILE,
+                    data_mount,
+                    du.used,
+                    du.total,
+                    now_ts=now,
+                )
     except Exception:
         forecast = {"ready": False}
     space_delta_gb = hist["stats"].get("pool_delta_gb")

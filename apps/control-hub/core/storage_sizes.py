@@ -414,6 +414,35 @@ def get_storage_sizes(
     }
 
 
+def resolve_data_mount(data_path: str) -> tuple[str, bool]:
+    """Resolves the active storage mount path and reports whether it exists."""
+    if "/data" in data_path and data_path != "/data":
+        candidate_mount = data_path.rsplit("/data", 1)[0]
+    else:
+        candidate_mount = data_path
+
+    for path in (candidate_mount, data_path):
+        if path and os.path.exists(path):
+            return path, True
+    if os.path.exists("/mnt/hdd"):
+        return "/mnt/hdd", True
+    return candidate_mount or data_path, False
+
+
+def _matching_mount_keys(mount: str) -> list[str]:
+    """Returns exact mount first, then alternate mount/data-dir keys for backward compatibility."""
+    keys: list[str] = []
+    for candidate in (
+        mount,
+        resolve_data_mount(mount)[0] if mount else "",
+        mount.rsplit("/data", 1)[0] if ("/data" in mount and mount != "/data") else "",
+        f"{mount.rstrip('/')}/data" if mount and not mount.rstrip("/").endswith("/data") else "",
+    ):
+        if candidate and candidate not in keys:
+            keys.append(candidate)
+    return keys
+
+
 def _load_history(history_file: str) -> list[Dict[str, Any]]:
     path = Path(history_file)
     if not history_file or not path.exists():
@@ -472,13 +501,17 @@ def compute_fill_forecast(
 
     series = _load_history(history_file)
     cutoff = ts - (30 * 86400)
-    pts = [
-        pt for pt in series
-        if isinstance(pt, dict)
-        and pt.get("mount") == mount
-        and float(pt.get("ts", 0)) >= cutoff
-        and isinstance(pt.get("used_bytes"), (int, float))
-    ]
+    pts: list[Dict[str, Any]] = []
+    for candidate_mount in _matching_mount_keys(mount):
+        pts = [
+            pt for pt in series
+            if isinstance(pt, dict)
+            and pt.get("mount") == candidate_mount
+            and float(pt.get("ts", 0)) >= cutoff
+            and isinstance(pt.get("used_bytes"), (int, float))
+        ]
+        if pts:
+            break
     pts.sort(key=lambda item: float(item.get("ts", 0)))
 
     if not pts:

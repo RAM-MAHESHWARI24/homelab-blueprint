@@ -29,25 +29,11 @@ from config import (
     get_tz_abbr,
 )
 from core import alerts as alerts_core
-from core.storage_sizes import get_storage_sizes, record_storage_sample
+from core.storage_sizes import get_storage_sizes, record_storage_sample, resolve_data_mount
 from core.telemetry_sampler import telemetry_lock, telemetry_state
 
 system_vitals_bp = Blueprint("system_vitals", __name__)
-
-
-def _resolve_data_mount(data_path: str) -> tuple[str, bool]:
-    """Resolves the active storage mount path and reports whether it exists."""
-    if "/data" in data_path and data_path != "/data":
-        candidate_mount = data_path.rsplit("/data", 1)[0]
-    else:
-        candidate_mount = data_path
-
-    for path in (candidate_mount, data_path):
-        if path and os.path.exists(path):
-            return path, True
-    if os.path.exists("/mnt/hdd"):
-        return "/mnt/hdd", True
-    return candidate_mount or data_path, False
+_resolve_data_mount = resolve_data_mount
 
 
 def _disk_thresholds() -> tuple[float, float]:

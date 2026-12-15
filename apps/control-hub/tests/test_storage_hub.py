@@ -219,6 +219,20 @@ class TestStorageHub(unittest.TestCase):
             self.assertEqual(res.get_json()["titles"], ["Khauf (2022)"])
             self.assertIn((("clean", "recycle_verified"), 300), calls)
 
+    def test_fill_forecast_matches_mount_root_for_data_subdir(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            hist = str(Path(tmp) / "history.json")
+            base_ts = 1_700_000_000.0
+            total = 1000 * 10**9
+            # Recorded against mount root (/mnt/hdd), queried via HDD_DATA (/mnt/hdd/data)
+            storage_sizes.record_storage_sample(hist, "/mnt/hdd", 800 * 10**9, total, now_ts=base_ts)
+            fc = storage_sizes.compute_fill_forecast(
+                hist, "/mnt/hdd/data", 850 * 10**9, total, now_ts=base_ts + 10 * 86400
+            )
+            self.assertTrue(fc["ready"])
+            self.assertAlmostEqual(fc["daily_delta_gb"], 5.0, places=1)
+            self.assertAlmostEqual(fc["days_until_full"], 30.0, places=1)
+
 
 if __name__ == "__main__":
     unittest.main()
