@@ -223,14 +223,14 @@ def _probe_smart_health() -> Dict[str, Any]:
 
 
 def _size_item(size_bytes: int) -> Tuple[float, float]:
-    mb = round(size_bytes / (1024**2), 1)
-    gb = round(size_bytes / (1024**3), 2)
+    mb = round(size_bytes / 1e6, 1)
+    gb = round(size_bytes / 1e9, 2)
     return mb, gb
 
 
 def _build_cleanup_suggestions() -> List[Dict[str, Any]]:
     items: List[Dict[str, Any]] = []
-    helper_scan = _run_storage_helper("scan", timeout=10)
+    helper_scan = _run_storage_helper("scan", timeout=30)   # the recycle bin check walks two folders
 
     # 1. Finished / seeded torrents
     torrents, qbt_err = _eligible_finished_torrents()
@@ -329,6 +329,36 @@ def _build_cleanup_suggestions() -> List[Dict[str, Any]]:
         "action_label": "Prune Old Dumps",
         "reason": o_reason,
     })
+
+    # 5. Media recycle bin: replaced files Radarr/Sonarr keep for 7 days
+    rb = helper_scan.get("recycle") if isinstance(helper_scan, dict) else None
+    if isinstance(rb, dict) and rb.get("present"):
+        verified = [r for r in rb.get("titles") or [] if r.get("verified")]
+        v_bytes = int(rb.get("verified_bytes") or 0)
+        v_mb, v_gb = _size_item(v_bytes)
+        frees = int(rb.get("verified_frees_bytes") or 0)
+        kept = int(rb.get("unverified") or 0)
+        reason = None
+        if not verified:
+            reason = "Recycle bin is empty" if not rb.get("titles") else "No title has its replacement in the library yet"
+        items.append({
+            "id": "recycle_verified",
+            "label": "Media Recycle Bin (Replaced Files)",
+            "description": ("Old copies Radarr and Sonarr moved aside when a better file imported. Only titles whose every "
+                            "video has a replacement in the library are deleted"
+                            + (f"; {kept} title(s) without one stay" if kept else "")
+                            + ". The apps empty it themselves after 7 days."),
+            "count": len(verified),
+            "size_bytes": v_bytes,
+            "size_mb": v_mb,
+            "size_gb": v_gb,
+            "frees_bytes": frees,
+            "actionable": bool(verified),
+            "action_label": "Empty Verified Items",
+            "reason": reason,
+            "titles": [{k: r.get(k) for k in ("title", "files", "videos", "bytes", "frees_bytes", "verified", "reason", "newest")}
+                       for r in (rb.get("titles") or [])[:50]],
+        })
     return items
 
 
@@ -415,6 +445,13 @@ def run_storage_cleanup():
             "message": f"Removed {len(torrents)} finished torrent(s).",
         })
 
+    if target == "recycle_verified":
+        # Root-owned app files: only the helper may delete them, and it re-checks every title itself.
+        helper_res = _run_storage_helper("clean", target, timeout=300)
+        if not isinstance(helper_res, dict):
+            return jsonify({"ok": False, "error": "Requires the homelab-storage-ops root helper."}), 403
+        return jsonify(helper_res), 200 if helper_res.get("ok") else 500
+
     if target in ("qbit_logs", "old_dumps"):
         helper_res = _run_storage_helper("clean", target, timeout=30)
         if isinstance(helper_res, dict):
@@ -444,7 +481,7 @@ def run_storage_cleanup():
             "target": target,
             "deleted_count": deleted,
             "freed_bytes": freed,
-            "message": f"Removed {deleted} item(s), freeing {round(freed / (1024**2), 1)} MB.",
+            "message": f"Removed {deleted} item(s), freeing {round(freed / 1e6, 1)} MB.",
         })
 
     if target == "docker_prune":
@@ -467,7 +504,7 @@ def run_storage_cleanup():
                 "target": target,
                 "deleted_count": 1,
                 "freed_bytes": freed_b,
-                "message": f"Pruned unused Docker images (reclaimed {round(freed_b / (1024**2), 1)} MB).",
+                "message": f"Pruned unused Docker images (reclaimed {round(freed_b / 1e6, 1)} MB).",
             })
         except Exception as exc:
             return jsonify({"ok": False, "error": str(exc)[:160]}), 500

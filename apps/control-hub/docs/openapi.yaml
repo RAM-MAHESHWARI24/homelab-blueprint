@@ -4,7 +4,7 @@ info:
   description: >
     High-performance, ultra-lean management daemon and REST API engine for homelab clusters.
     Engineered for ultra-low resource footprints (<25MB RAM, <1% idle CPU).
-  version: 2.2.0
+  version: 2.3.0
   license:
     name: MIT
     url: https://opensource.org/licenses/MIT
@@ -44,7 +44,7 @@ paths:
                 properties:
                   status: { type: string, example: "ok" }
                   service: { type: string, example: "control-hub" }
-                  version: { type: string, example: "2.2.0" }
+                  version: { type: string, example: "2.3.0" }
                   uptime_seconds: { type: number, example: 342.1 }
 
   /api/livez:
@@ -196,6 +196,452 @@ paths:
                   upload_rate_mbps: { type: number, example: 0.5 }
                   active_torrents: { type: integer, example: 3 }
                   paused: { type: boolean, example: false }
+                  active_count: { type: integer, description: "Torrents actually downloading (speed above 0)", example: 1 }
+                  stalled_count: { type: integer, description: "Stalled or stuck fetching metadata; not counted as active", example: 2 }
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        name: { type: string, description: "HTML-decoded torrent name" }
+                        hash: { type: string }
+                        state: { type: string, example: stalledDL }
+                        health: { type: string, enum: [moving, stalled, queued, checking, seeding, paused] }
+                        seeds: { type: integer, description: "Seeds connected" }
+                        peers: { type: integer, description: "Peers connected" }
+                        availability: { type: number, description: "Distributed copies in the swarm; below 1 means some pieces exist nowhere" }
+                        last_activity: { type: integer, description: "Unix time of the last transfer" }
+
+  /api/media/queue:
+    get:
+      summary: Unified media queue
+      description: >-
+        One row per download, joining the Radarr/Sonarr queues with qBittorrent by download ID and
+        with the Download Doctor's status (media pipeline plan section 9.2). The app queues are cached
+        for 10 seconds. Torrents no app owns are not listed; /api/downloads/active has every torrent.
+      tags: [Media Ingest]
+      responses:
+        '200':
+          description: Queue rows
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  configured: { type: boolean, description: "Radarr or Sonarr key present" }
+                  errors: { type: array, items: { type: string } }
+                  doctor_configured: { type: boolean }
+                  doctor_mode: { type: string, enum: [watch-only, active, dry-run, "off"], nullable: true }
+                  watch_only_until: { type: string, format: date-time, nullable: true }
+                  recent: { type: array, description: "The Doctor's recent replacements (see /api/media/doctor)", items: { type: object } }
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        download_id: { type: string, description: "Upper-case torrent hash" }
+                        app: { type: string, enum: [radarr, sonarr] }
+                        title: { type: string, example: "Succession S01 (10 episodes)" }
+                        release: { type: string }
+                        profile: { type: string, nullable: true, example: "1080p Compact" }
+                        quality: { type: string, nullable: true }
+                        score: { type: integer, nullable: true, description: "Custom format score" }
+                        languages: { type: array, items: { type: string }, example: [HI, EN] }
+                        indexer: { type: string, nullable: true }
+                        size_gb: { type: number }
+                        progress: { type: number, nullable: true, description: "Percent, from qBittorrent" }
+                        health: { type: string, nullable: true }
+                        seeds: { type: integer, nullable: true }
+                        peers: { type: integer, nullable: true }
+                        availability: { type: number, nullable: true }
+                        app_state: { type: string, nullable: true, description: "The app's trackedDownloadState" }
+                        app_message: { type: string, nullable: true, description: "First status message, for example why an import is blocked" }
+                        doctor: { type: object, nullable: true, description: "The Doctor's problem row: reason, hours_bad, patience_hours, action" }
+                        doctor_note: { type: string, nullable: true, example: "auto-replace in 3 h 20 m" }
+                        protected: { type: boolean }
+                        extended_until: { type: number, nullable: true, description: "Unix time; the Doctor waits until then" }
+                        app_port: { type: integer, nullable: true }
+                        app_path: { type: string, nullable: true, example: "/movie/goldfinger-1964" }
+                        title_kind: { type: string, enum: [movie, series], description: "For the 1080p Family switch" }
+                        title_id: { type: integer, nullable: true, description: "Radarr movie id or Sonarr series id" }
+
+  /api/media/doctor:
+    get:
+      summary: Download Doctor status
+      description: >-
+        The Doctor's status.json (mode, problems, recent replacements with their outcome, daily sweep,
+        compact replacement and space report when present) and the protect / extend overrides in force.
+      tags: [Media Ingest]
+      responses:
+        '200':
+          description: "{configured, status, overrides: {protect, extend}}; configured is false when the Doctor is not installed"
+
+  /api/media/doctor/{download_id}/{action}:
+    post:
+      summary: Act on one download
+      description: >-
+        replace: remove through the owning app's queue, blocklist the release and search again (what the
+        Doctor does). remove: remove through the app without blocklist or search. protect / unprotect /
+        extend: written to the hub's file in the Doctor's overrides.d folder; extend gives the download
+        24 more hours. Owner only.
+      tags: [Media Ingest]
+      parameters:
+        - { name: download_id, in: path, required: true, schema: { type: string, pattern: "^[0-9a-fA-F]{32,64}$" } }
+        - { name: action, in: path, required: true, schema: { type: string, enum: [replace, remove, protect, unprotect, extend] } }
+      responses:
+        '200':
+          description: "{success, download_id, action}; replace/remove add {via, blocklisted, search_again}; overrides add {overrides}"
+        '400':
+          description: Invalid download id or action
+        '404':
+          description: No Radarr or Sonarr queue item has this download
+        '500':
+          description: The overrides file could not be written (the overrides.d folder is missing or not writable)
+        '502':
+          description: Radarr/Sonarr could not be asked or refused the removal
+
+  /api/media/profiles:
+    get:
+      summary: Release profiles status
+      description: >-
+        The status.json of the media module's 30-minute `wire_arr.py profiles check` (a root cron job):
+        pack version, the wizard's release choices and the allowed values, differences that Re-apply fixes
+        (`changes`), differences that need a manual step, each with its `hint` (`findings`: old profiles or
+        formats, enabled blackhole download clients, profiles whose minimum score cannot be reached), when
+        drift was first seen and the last apply. `running` is set while a check or apply runs; `stale` when
+        the last check is over 3 hours old. Owner only.
+      tags: [Media Ingest]
+      responses:
+        '200':
+          description: "{configured, status, running, stale, can_run, can_edit, profiles: {compact, family}}"
+
+  /api/media/profiles/apply:
+    post:
+      summary: Re-apply the release profile pack
+      description: >-
+        Starts `homelab-media-profiles apply` (root helper, one sudoers line) in the background: the pack is
+        applied with the choices in mediaserver.env and status.json then lists what is left. Poll
+        /api/media/profiles. Owner only.
+      tags: [Media Ingest]
+      responses:
+        '202':
+          description: Started
+        '409':
+          description: A check or apply is already running
+        '503':
+          description: The helper is not installed (re-run the installer)
+
+  /api/media/profiles/check:
+    post:
+      summary: Check the apps against the pack now
+      description: Starts `homelab-media-profiles check` in the background (read-only; the cron job runs it every 30 minutes). Owner only.
+      tags: [Media Ingest]
+      responses:
+        '202':
+          description: Started
+        '409':
+          description: A check or apply is already running
+        '503':
+          description: The helper is not installed
+
+  /api/media/profiles/preferences:
+    put:
+      summary: Change the release preferences
+      description: >-
+        Saves the Setup Wizard's release choices through homelab-config-apply (config.json and
+        mediaserver.env, validated with the wizard's own rules: 1080p Family needs a second language), then
+        re-applies the pack when something changed. A new default profile also becomes Seerr's default for
+        requests. Owner only.
+      tags: [Media Ingest]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                language: { type: string, description: "Second audio language, or empty for none", example: Hindi }
+                default_profile: { type: string, enum: [compact, family] }
+                codecs: { type: array, items: { type: string, enum: [hevc, av1, dv] } }
+                seeding: { type: string, enum: [while-it-helps, "off"] }
+                stuck_downloads: { type: string, enum: [replace, "off"] }
+      responses:
+        '200':
+          description: "{success, changes: [{field, old, new}], notes}"
+        '400':
+          description: "No known field, or rejected values: {error, errors}"
+        '502':
+          description: The settings helper did not answer
+        '503':
+          description: Not an installed blueprint (homelab-config-apply is missing)
+
+  /api/media/titles:
+    get:
+      summary: Find library titles for the 1080p Family switch
+      description: >-
+        Movies and series whose title contains `q` (at most 25), or with `profile=family` every title on that
+        pack profile, plus the number of titles on each pack profile. Owner only.
+      tags: [Media Ingest]
+      parameters:
+        - { name: q, in: query, schema: { type: string, maxLength: 80 } }
+        - { name: profile, in: query, schema: { type: string, enum: [compact, family] } }
+      responses:
+        '200':
+          description: "{configured, items: [{kind, id, title, year, profile, profile_slug, has_file}], total, counts, errors}"
+
+  /api/media/insights:
+    get:
+      summary: Library insights
+      description: >-
+        Dual-audio coverage (films in another original language that also carry the second
+        language) and the films without it, files with audio in neither the original nor the
+        second language, files below the app's own minimum size for their quality, files the
+        TVs may not play (AV1, Dolby Vision without HDR10), oversized titles on the compact
+        profile with the space a compact copy would free and the compact job's progress, and
+        the media disk forecast. Built from Radarr/Sonarr media info (`und` audio counts as
+        unknown, never wrong). Cached for 30 minutes; `refresh=1` re-reads the library.
+        Owner only.
+      tags: [Media Ingest]
+      parameters:
+        - { name: refresh, in: query, required: false, schema: { type: string, enum: ["1"] } }
+      responses:
+        '200':
+          description: >-
+            {configured, language, compact_profile, errors, generated_at, compact_requests,
+            movies: {files, coverage: {eligible, with_both, untagged, percent, language},
+            upgrade_candidates, upgrade_candidates_total, wrong_language, low_bitrate,
+            tv_incompatible, oversized}, series: {wrong_language, low_bitrate, tv_incompatible,
+            oversized}, space: {reclaimable_gb, titles, saved_gb, job_state, job_mode, inflight},
+            disk_forecast}. Series rows are one per season; oversized season rows carry `key`
+            (`sonarr:<series id>:<season>`), `kept` and `compact` {last_result, last_search,
+            failures, downloading}. `low_bitrate` rows may carry `video_mbps` and `reason`
+            (picture bitrate under the floor for the resolution, codec and bit depth).
+            `disk_forecast` adds `free_gb`, `downloads_left_gb` and `free_after_downloads_gb`.
+
+  /api/media/insights/search:
+    post:
+      summary: Search for a better copy of one title
+      description: >-
+        Starts the app's own search (Radarr MoviesSearch, Sonarr SeasonSearch or SeriesSearch),
+        so the title's profile decides whether a release replaces the file. Owner only.
+      tags: [Media Ingest]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, id]
+              properties:
+                kind: { type: string, enum: [movie, series] }
+                id: { type: integer }
+                season: { type: integer, description: Series only; omitted searches the whole series }
+      responses:
+        '200': { description: "{success, app, command}" }
+        '400': { description: Bad kind or id }
+        '502': { description: Radarr/Sonarr could not be reached }
+        '503': { description: The app is not configured }
+
+  /api/media/insights/compact:
+    post:
+      summary: Find a compact version now, or never / again compact a series
+      description: >-
+        `next` asks the Download Doctor's compact job to search that season on its next hourly
+        run, skipping its 6-hour and 3-day waits (written as `compact_next` to the hub's
+        overrides file; watch-only and playback pauses still apply; a request expires after
+        7 days). `never` and `allow` add or remove Sonarr's `keep` tag, which the compact job
+        and the Doctor respect. Owner only.
+      tags: [Media Ingest]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action, series_id]
+              properties:
+                action: { type: string, enum: [next, never, allow] }
+                series_id: { type: integer }
+                season: { type: integer, description: Required for next }
+      responses:
+        '200': { description: "{success, action, ...}" }
+        '400': { description: Bad action, series or season }
+        '500': { description: The overrides file could not be written (re-run the installer) }
+        '502': { description: Sonarr could not be reached }
+
+  /api/media/better/search:
+    post:
+      summary: Ranked releases for one film or season (choose a better copy)
+      description: >-
+        Runs Radarr's or Sonarr's release search (never grabs; can take minutes) and ranks
+        every release that holds the whole film or season, including those the app rejects:
+        a clean picture (estimated picture bitrate at or above the floor for its resolution,
+        codec and bit depth), the second language when the file on disk has it, at least
+        4 seeders, then the smallest GB per hour. Releases with no seeders, Junk or Compat
+        formats, several seasons or standard definition are listed with choosable false.
+        Release guids are kept on the server; each candidate has a token for choose, valid
+        for an hour. Owner only.
+      tags: [Media Ingest]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, id]
+              properties:
+                kind: { type: string, enum: [movie, series] }
+                id: { type: integer }
+                season: { type: integer, description: Required for series }
+      responses:
+        '200':
+          description: >-
+            {success, key, title, language, searched, total, now: {size_gb, gb_per_hour,
+            video_mbps, codec, resolution, has_language}, candidates: [{title, indexer, tier,
+            codec, size_gb, gb_per_hour, video_mbps, floor, clean, has_language, seeders,
+            app_says, blocked, choosable, best, notes, token}]}
+        '400': { description: Bad kind, id or season }
+        '502': { description: The search did not finish }
+        '503': { description: The app is not configured }
+
+  /api/media/better/choose:
+    post:
+      summary: Ask the Download Doctor to grab, import and check one candidate
+      description: >-
+        Writes `better_copy` to the hub's overrides file. The Doctor's hourly compact run
+        takes it before its own picks: searches again, finds the release by info hash or
+        title, grabs it, follows the download to a verified import and checks the files.
+        Owner only.
+      tags: [Media Ingest]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [key, token]
+              properties:
+                key: { type: string, example: "sonarr:9:1" }
+                token: { type: string }
+      responses:
+        '200': { description: "{success, key, release, message}" }
+        '409': { description: Unknown or old search, a release that can't be chosen, or the Doctor is off }
+        '500': { description: The overrides file could not be written (re-run the installer) }
+
+  /api/media/better/status:
+    get:
+      summary: What happened to each chosen copy and Retry
+      description: >-
+        Joins the hub's requests with the Doctor's results: waiting (not taken yet),
+        working (downloading), done (replaced), failed, or note. Owner only.
+      tags: [Media Ingest]
+      responses:
+        '200': { description: "{mode, inflight, items: {<key>: {release, state, detail, updated}}}" }
+
+  /api/media/blocklist:
+    get:
+      summary: Radarr's and Sonarr's blocklists, newest first
+      description: >-
+        The newest 50 entries of each app, with the film or season they belong to and the
+        Doctor key a Retry uses. Cached for 5 minutes (`refresh=1` reads again). Owner only.
+      tags: [Media Ingest]
+      parameters:
+        - { name: refresh, in: query, schema: { type: string, enum: ['1'] } }
+      responses:
+        '200': { description: "{configured, errors, items: [{app, id, key, title, release, message, date, indexer}]}" }
+
+  /api/media/blocklist/retry:
+    post:
+      summary: Retry one blocklisted release
+      description: >-
+        Writes a `better_copy` request with the blocklist id; on its next run the Doctor
+        removes the entry, finds the release again, grabs it and checks the import.
+        Owner only.
+      tags: [Media Ingest]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [app, id]
+              properties:
+                app: { type: string, enum: [radarr, sonarr] }
+                id: { type: integer }
+      responses:
+        '200': { description: "{success, key, release, message}" }
+        '400': { description: Bad app or id }
+        '404': { description: The entry is not on the blocklist any more }
+        '409': { description: The Doctor is off }
+        '502': { description: The blocklist could not be read }
+
+  /api/media/indexers/scoreboard:
+    get:
+      summary: Indexer scoreboard and suggested priorities
+      description: >-
+        Per indexer over the last 30 days: grabs, finished grabs (imported, or gone without an
+        import; still-queued ones are not counted), import rate, downloads the Download Doctor
+        replaced (dead on arrival), median hours from grab to import, Prowlarr priority, and
+        whether Prowlarr has paused it. Suggestions reorder the indexers with at least 5
+        finished grabs by import rate, reusing their current priority numbers. Cached for
+        30 minutes. Owner only.
+      tags: [Media Ingest]
+      responses:
+        '200':
+          description: >-
+            {configured, window_days, can_edit, prowlarr_error, min_finished, indexers: [{indexer,
+            apps, grabs, finished, imported, import_rate, dead_on_arrival, dead_on_arrival_rate,
+            median_hours_to_import, prowlarr_id, priority, enabled, failing}], suggestions:
+            [{indexer, prowlarr_id, current, suggested, reason}]}
+
+  /api/media/indexers/{id}/priority:
+    post:
+      summary: Change one indexer's Prowlarr priority
+      description: >-
+        Reads the indexer from Prowlarr, sets `priority` (1-50, lower is tried first) and sends
+        the whole object back; Prowlarr's Full Sync passes it on to Radarr and Sonarr. The
+        dashboard asks for confirmation first. Owner only.
+      tags: [Media Ingest]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer }, description: Prowlarr indexer id }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [priority]
+              properties:
+                priority: { type: integer, minimum: 1, maximum: 50 }
+      responses:
+        '200': { description: "{success, indexer, before, priority}" }
+        '400': { description: Priority missing or out of range }
+        '404': { description: Prowlarr has no such indexer }
+        '502': { description: Prowlarr could not be reached or refused the change }
+
+  /api/media/titles/{kind}/{id}/profile:
+    post:
+      summary: Move one title to 1080p Compact or 1080p Family
+      description: >-
+        Sets the title's quality profile through Radarr's or Sonarr's editor API and, unless `search` is
+        false, starts a search for it at once. Owner only.
+      tags: [Media Ingest]
+      parameters:
+        - { name: kind, in: path, required: true, schema: { type: string, enum: [movie, series] } }
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [profile]
+              properties:
+                profile: { type: string, enum: [compact, family] }
+                search: { type: boolean, default: true }
+      responses:
+        '200':
+          description: "{success, kind, id, profile, profile_slug, searched, via}"
+        '400':
+          description: Unknown kind or profile
+        '404':
+          description: The app has no such title
+        '409':
+          description: The app has no such profile (1080p Family needs a second audio language)
+        '502':
+          description: Radarr/Sonarr could not be reached
 
   /api/torrents/toggle-all:
     post:
@@ -209,11 +655,28 @@ paths:
   /api/torrents/{torrent_hash}/action:
     post:
       summary: Per-torrent queue action
-      description: Pause, resume, delete (optional delete_files), or change priority for one torrent.
+      description: >-
+        Pause, resume, delete, or change priority for one torrent. A delete of a download that
+        Radarr or Sonarr owns goes through that app's queue (remove from client, blocklist,
+        search again; one bulk call for a season pack). Other torrents are deleted in qBittorrent.
       tags: [Media Ingest]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action: { type: string, enum: [pause, stop, resume, start, delete, top_prio, bottom_prio, increase_prio, decrease_prio] }
+                delete_files: { type: boolean, description: "qBittorrent deletes only (manual torrents)" }
+                blocklist: { type: boolean, default: true, description: "App-owned deletes: blocklist the release" }
+                search: { type: boolean, default: true, description: "App-owned deletes: search again" }
+                force_client: { type: boolean, default: false, description: "Delete in qBittorrent even when Radarr/Sonarr could not be asked" }
       responses:
         '200':
-          description: "{success, hash, action}"
+          description: "{success, hash, action}; app-owned deletes add {via: radarr|sonarr, blocklisted, search_again}"
+        '502':
+          description: "Radarr/Sonarr could not be asked whether they own the download (nothing was deleted), or qBittorrent failed"
 
   /api/torrents/limits:
     get:
@@ -231,12 +694,51 @@ paths:
 
   /api/storage/operations:
     get:
-      summary: Storage Mount Capacities
-      description: Returns capacity, utilized space, free space, and mount paths for SSD root and HDD pools.
+      summary: Disk Throughput, Share Connections and Now Playing
+      description: >-
+        Returns disk read/write throughput, Samba share connections (one row per device)
+        and the videos open on the shares, which is what the TVs are playing in Nova.
+        The same object is the `storage_ops` field of `/api/network/speed`.
+        Open files need `smbstatus --json` (Samba 4.17+); without it,
+        `smb_open_files_supported` is false, `open_files` is null and `smb_now_playing` is empty.
       tags: [Storage]
       responses:
         '200':
-          description: Storage filesystem metrics
+          description: Storage throughput and share activity
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  collective_mbs: { type: number, example: 4.2 }
+                  smb_open_files_supported: { type: boolean, example: true }
+                  smb_clients:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        ip: { type: string, example: "192.0.2.31" }
+                        name: { type: string, description: TV name from the TV auto-updater, empty when unknown, example: "Living Room TV" }
+                        shares: { type: array, items: { type: string }, example: ["MediaDrive"] }
+                        share: { type: string, description: The shares joined with commas, example: "MediaDrive" }
+                        connected_at: { type: string, example: "2026-12-02T20:00:00+05:30" }
+                        open_files: { type: integer, nullable: true, description: Regular files open (directories excluded); 0 means mounted but idle, example: 1 }
+                  smb_now_playing:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        client_ip: { type: string, example: "192.0.2.31" }
+                        name: { type: string, description: TV name, else the client IP, example: "Living Room TV" }
+                        is_known_device: { type: boolean, example: true }
+                        title: { type: string, example: "Dune Part Two (2024)" }
+                        kind: { type: string, enum: [movie, episode, video] }
+                        file: { type: string, example: "Dune Part Two (2024) 1080p.mkv" }
+                        opened_at: { type: string, example: "2026-12-02T20:54:33+05:30" }
+                        writing: { type: boolean, example: false }
+                  jellyfin_streams:
+                    type: array
+                    items: { type: object }
 
   /api/services/status:
     get:
@@ -463,7 +965,7 @@ paths:
   /api/cron/schedule/{job_id}:
     post:
       summary: Edit or Preview a Job Schedule
-      description: Updates or previews (`preview_only: true`) the daily execution time of an installed job and evaluates schedule clashes against Sleep Guard.
+      description: "Updates or previews (`preview_only: true`) the daily execution time of an installed job and evaluates schedule clashes against Sleep Guard."
       tags: [Automation]
       parameters:
         - name: job_id
@@ -872,6 +1374,32 @@ paths:
         '400':
           description: Unknown channel or invalid value
 
+  /api/alerts/family/test:
+    post:
+      summary: Send a test family notification
+      description: >
+        Sends a sample "Ready to watch on the TV" message to the family ntfy topic and/or
+        Telegram chat. The body may carry the form's unsaved `family` values; the admin ntfy
+        server and token and the Telegram bot token come from the saved channels.
+      tags: [Alerts]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                family:
+                  type: object
+                  properties:
+                    ntfy_topic: { type: string }
+                    telegram_chat_id: { type: string }
+      responses:
+        '200':
+          description: "{ok, sent_to: [channel], error}"
+        '400':
+          description: Invalid topic, or a Telegram chat without a bot token
+
   /api/alerts/check:
     post:
       summary: Check every rule now
@@ -1025,7 +1553,7 @@ paths:
               type: object
               required: [target]
               properties:
-                target: { type: string, enum: [torrents_seeded, qbit_logs, docker_prune, old_dumps] }
+                target: { type: string, enum: [torrents_seeded, qbit_logs, docker_prune, old_dumps, recycle_verified] }
       responses:
         '200':
           description: Cleanup finished with count and freed bytes
@@ -1066,20 +1594,52 @@ paths:
   /api/updates/self-update:
     post:
       summary: Self-update Control Hub and Blueprint release checkout
-      description: Checks out the release tag and re-applies installer config via homelab-update (hidden in standalone mode).
+      description: >-
+        Checks out the release tag (Stable channel), or the newest develop commit whose GitHub Actions
+        checks all passed (Develop channel), and re-applies installer config via homelab-update
+        (hidden in standalone mode). The helper re-checks the commit and its checks itself.
       tags: [Services]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                tag: {type: string, description: "Stable channel: release tag vX.Y.Z (default: latest)"}
+                channel: {type: string, enum: [stable, develop]}
+                commit: {type: string, description: "Develop channel: must equal the newest green develop commit the hub reports"}
+                allow_branch_switch: {type: boolean, description: "The owner confirmed moving the checkout off its current branch"}
       responses:
         '202':
           description: Self-update job started
+        '400':
+          description: Bad tag, or the channel is not Develop
+        '409':
+          description: The commit is not the newest develop commit with passing checks, or another job is running
 
   /api/updates/policy:
     post:
-      summary: Toggle automatic patch-only updates
-      description: Saves auto-patch policy (`auto_patch` boolean; majors and minors are never auto-applied).
+      summary: Toggle automatic patch-only updates and set the Blueprint channel
+      description: >-
+        Saves `auto_patch` (boolean; majors and minors are never auto-applied) and/or `channel`
+        (`stable` follows release tags, `develop` follows develop commits whose GitHub Actions checks
+        all passed). Choosing `develop` looks up develop's newest green commit right away.
       tags: [Services]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                auto_patch: {type: boolean}
+                channel: {type: string, enum: [stable, develop]}
       responses:
         '200':
           description: Updated policy state
+        '400':
+          description: Neither field given, or a bad value
 
   /api/updates/job:
     get:
@@ -1104,6 +1664,136 @@ paths:
       responses:
         '200':
           description: "{status, results}"
+
+  /api/media/activity:
+    get:
+      summary: Media activity feed (plan section 9.6)
+      description: >
+        The last three days of Radarr and Sonarr history as one line per download in its
+        latest state (`downloading`, `imported`, `replaced` for upgrades and compact
+        replacements, `failed`), newest first, at most 40; plus the apps' health warnings and
+        downloads waiting for a manual import. Polled from the apps' own history (no webhooks),
+        cached for 60 s; `?refresh=1` skips the cache. Only whitelisted fields are returned:
+        never download URLs or paths. Readable by the read-only family role.
+      tags: [Media Ingest]
+      parameters:
+        - in: query
+          name: refresh
+          schema: { type: string, enum: ["1"] }
+      responses:
+        '200':
+          description: >
+            {configured, events: [{id, app, kind, title, episodes, at, release, quality,
+            languages, indexer, message}], health: [{app, level, source, message}],
+            attention: [{app, download_id, title, episodes, state, message}], errors, generated_at}
+
+  /api/media/tracker:
+    get:
+      summary: Request tracker (plan section 9.7)
+      description: >
+        Each Seerr request with its stage, open ones first: downloading, searching, waiting,
+        failed, partly_ready, upcoming, then ready and declined for 7 days after the media became
+        available. Titles and live state come from Radarr and Sonarr. At most 25 rows. Cached for
+        2 minutes; `?refresh=1` skips the cache. Admin only.
+      tags: [Media Ingest]
+      parameters:
+        - in: query
+          name: refresh
+          schema: { type: string, enum: ["1"] }
+      responses:
+        '200':
+          description: >
+            {configured, items: [{id, kind, app, app_id, title, seasons, stage, detail, progress,
+            app_state, requested_by, requested_at}], counts, errors, generated_at}
+
+  /api/media/tracker/{req_id}/why:
+    post:
+      summary: Why a request is not downloading
+      description: >
+        Runs the app's interactive search (`GET /api/v3/release`, never grabs; up to two minutes)
+        for a request on the tracker and groups the rejection reasons. No download URLs are
+        returned.
+      tags: [Media Ingest]
+      parameters:
+        - in: path
+          name: req_id
+          required: true
+          schema: { type: integer }
+      responses:
+        '200':
+          description: "{success, id, title, candidates, acceptable, reasons: [{reason, count}], summary, best}"
+        '404':
+          description: The request is not on the tracker
+        '409':
+          description: The request is not in Radarr or Sonarr yet
+        '502':
+          description: The search did not finish
+
+  /api/media/cleanup:
+    get:
+      summary: Cleanup suggestions (plan section 9.7)
+      description: >
+        Films and whole seasons watched to the end (Nova Video Player resume files on the share)
+        more than `min_days` (30) ago, imported at least as long ago, and not tagged `keep`;
+        largest first. Cached for 30 minutes; `?refresh=1` skips the cache. Admin only.
+      tags: [Media Ingest]
+      parameters:
+        - in: query
+          name: refresh
+          schema: { type: string, enum: ["1"] }
+      responses:
+        '200':
+          description: >
+            {configured, min_days, items: [{kind, id, season, title, files, size_gb, watched_days,
+            watched_on, played_at}], count, total_gb, resume_files, recycle_bins: {radarr|sonarr:
+            {path, days}}, errors, generated_at}
+
+  /api/media/cleanup/delete:
+    post:
+      summary: Delete a suggested title through Radarr or Sonarr
+      description: >
+        Only an item on the current cleanup list. Unmonitors the film (or the season) and then
+        deletes its files through the app, so they go to the app's recycle bin and are not
+        downloaded again.
+      tags: [Media Ingest]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, id]
+              properties:
+                kind: { type: string, enum: [movie, series] }
+                id: { type: integer }
+                season: { type: integer }
+      responses:
+        '200':
+          description: "{success, title, files, size_gb, message}"
+        '404':
+          description: Not on the cleanup list
+        '502':
+          description: The app did not delete it
+
+  /api/media/cleanup/keep:
+    post:
+      summary: Tag a title keep (never suggested for cleanup, never compacted)
+      tags: [Media Ingest]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, id]
+              properties:
+                kind: { type: string, enum: [movie, series] }
+                id: { type: integer }
+      responses:
+        '200':
+          description: "{success, kind, id, message}"
+        '400':
+          description: Invalid kind or id
 
   /api/media/overview:
     get:

@@ -1,0 +1,6 @@
+# Release profiles drift check: every 30 minutes, compares Radarr, Sonarr, Prowlarr and qBittorrent
+# with the profile pack and writes status.json for the Control Hub's Release profiles card and its
+# profile_drift alert. Read-only: it never changes the apps ("Re-apply" on the card does, through
+# /usr/local/sbin/homelab-media-profiles apply). Guide: docs/MEDIA_RELEASE_PROFILES.md.
+# Rendered by the installer: {{MEDIA_APPDATA_DIR}}, {{STATE_DIR}}, {{ETC_DIR}}, {{INSTALL_DIR}}
+*/30 * * * * root /usr/bin/flock -w 300 {{STATE_DIR}}/media-profiles/.lock /usr/bin/python3 {{INSTALL_DIR}}/apps/mediaserver/scripts/wire_arr.py profiles check --host 127.0.0.1 --config-dir {{MEDIA_APPDATA_DIR}} --env-file {{ETC_DIR}}/mediaserver.env --retries 3 --status-file {{STATE_DIR}}/media-profiles/status.json > {{STATE_DIR}}/media-profiles/check.log 2>&1

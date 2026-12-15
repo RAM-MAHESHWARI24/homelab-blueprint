@@ -54,8 +54,9 @@ from .host import (
     write_private_file,
 )
 from .manifest import InstallManifest
+from .release_prefs import normalize_release_prefs
 
-BLUEPRINT_VERSION = "2.2.0"
+BLUEPRINT_VERSION = "2.3.0"
 
 # Accepted module ids and legacy aliases coming from older configs / the UI.
 MODULE_ALIASES = {
@@ -191,6 +192,27 @@ class Deployment:
                 except OSError as e:
                     self.fail("storage", f"could not create {self.config[key]}: {e}")
 
+    # ------------------------------------------------------------- step 1b
+    def step_release_preferences(self) -> None:
+        """Validates the wizard's release preferences (media_* keys) into self.config.
+        An upgrade without them keeps the existing mediaserver.env choices (see release_prefs)."""
+        existing_env = self.etc_dir / "mediaserver.env"
+        current = None
+        if existing_env.is_file():
+            from core.config_core.env_manager import load_env_file
+            current = load_env_file(str(existing_env))
+        prefs, errors = normalize_release_prefs(self.config, self.root, current)
+        for err in errors:
+            self.fail("media", f"release preferences: {err}")
+        self.config.update(prefs)
+        if "media" in self.modules:
+            if prefs["media_profiles"]:
+                lang = prefs["media_second_language"] or "no second language"
+                self.log(f"Release preferences: {lang}, default profile {prefs['media_default_profile']}, "
+                         f"players decode {', '.join(prefs['media_codecs']) or 'H.264 only'}, seeding {prefs['media_seeding']}.")
+            else:
+                self.log("Release preferences: profile pack switched off (profiles are left to you or another tool).")
+
     # ---------------------------------------------------------------- step 2
     def step_environment(self) -> Dict[str, Any]:
         if self.dry_run:
@@ -321,19 +343,17 @@ class Deployment:
             time.sleep(5)
         return False, f"timeout after {HEALTH_WAIT_TIMEOUT}s; last state: {last}"
 
-    def _wire_script(self, subcommand: str, extra: List[str]) -> bool:
+    def _wire_script(self, subcommand: str, extra: List[str], qbit_login: bool = True) -> bool:
         """Runs apps/mediaserver/scripts/wire_arr.py (stdlib) as a subprocess; keeps the module standalone."""
         script = self.root / "apps" / "mediaserver" / "scripts" / "wire_arr.py"
         if not script.exists():
             self.fail("media", "scripts/wire_arr.py missing")
             return False
-        cmd = [
-            "python3", str(script), subcommand,
-            "--config-dir", str(self.config["config_dir"]),
-            "--qbit-user", str(self.config.get("qbittorrent_user") or "admin"),
-            "--qbit-pass", str(self.config.get("qbittorrent_pass") or ""),
-            *extra,
-        ]
+        cmd = ["python3", str(script), subcommand, "--config-dir", str(self.config["config_dir"])]
+        if qbit_login:
+            cmd += ["--qbit-user", str(self.config.get("qbittorrent_user") or "admin"),
+                    "--qbit-pass", str(self.config.get("qbittorrent_pass") or "")]
+        cmd += extra
         res = run_command(cmd, cwd=str(script.parent), timeout=900)
         for line in (res["stdout"] or "").splitlines()[-40:]:
             self.log(f"  wire: {line}")
@@ -351,9 +371,13 @@ class Deployment:
         extra_files = ["docker-compose.dns.yml"] if self.config.get("dns_override") else []
         extra_files.extend(self._pins_override_for(module_dir.name))
 
+        profiles_on = bool(self.config.get("media_profiles", True))
         if self.dry_run:
             self.log("Would seed qBittorrent.conf with the chosen password, start the media stack and wire "
                      "Radarr/Sonarr/Prowlarr/qBittorrent/Jellyfin/Seerr together.")
+            if profiles_on:
+                self.log("Would apply the release profile pack (wire_arr.py profiles apply) and register "
+                         f"Radarr/Sonarr in Seerr with '{self._default_profile_name()}' as the default profile.")
             self._compose("media", module_dir, self.etc_dir / "mediaserver.env", extra_files)
             return
 
@@ -380,16 +404,112 @@ class Deployment:
                      "--key-file", str(prowlarr_key_file), "--key-group", SERVICE_USER]
         if self.config.get("enable_byparr"):
             wire_args.append("--byparr")
+        if profiles_on:
+            # Seerr is registered after the profiles exist, so its default points at the pack's profile.
+            wire_args.append("--skip-seerr")
         if self._wire_script("wire", wire_args):
             self.log("Media pipeline wired: Radarr/Sonarr → qBittorrent, Prowlarr → Radarr/Sonarr, Jellyfin libraries ready.")
             self.log("No indexers were added: pick them from Prowlarr's list in the Control Hub (nothing is pre-selected).")
+            if profiles_on:
+                self._apply_release_profiles()
+            self._install_hub_keys()
         if self.linux:
             autoimport_cron = module_dir / "host" / "cron" / "mediaserver-autoimport"
             if autoimport_cron.exists():
                 install_cron(autoimport_cron, "mediaserver-autoimport", self.manifest, variables=self.template_vars())
                 self.log("Installed Radarr/Sonarr title-verified auto-import cron job.")
+            self._install_download_doctor(module_dir)
+            if profiles_on:
+                self._install_profiles_check(module_dir)
         if prowlarr_key_file.exists():
             self.manifest.add_file(prowlarr_key_file)
+
+    def _install_profiles_check(self, module_dir: Path) -> None:
+        """The 30-minute drift check behind the Control Hub's Release profiles card, and the root
+        helper for its "Check now" and "Re-apply" buttons (docs/MEDIA_RELEASE_PROFILES.md)."""
+        cron = module_dir / "host" / "cron" / "mediaserver-profiles"
+        helper = self.root / "system" / "helpers" / "homelab-media-profiles"
+        if not cron.exists():
+            return
+        state = self.state_dir / "media-profiles"
+        try:
+            state.mkdir(parents=True, exist_ok=True)
+            os.chmod(state, 0o755)  # status.json is read by the Control Hub; it holds no secrets
+            self.manifest.add_dir(state)
+        except OSError as e:
+            self.warn(f"could not create {state}: {e}; release profile checks not installed")
+            return
+        if helper.exists():
+            install_helper_script(helper, self.manifest)
+        install_cron(cron, "mediaserver-profiles", self.manifest, variables=self.template_vars())
+        self.log("Installed the release profiles drift check (every 30 minutes; the Control Hub shows the result).")
+
+    def _install_hub_keys(self) -> None:
+        """Radarr, Sonarr, Seerr and Jellyfin API keys for the Control Hub's media views and the
+        Sleep Guard's Jellyfin check, as 0640 root:homelab files beside prowlarr.key."""
+        args = ["--host", "127.0.0.1", "--admin-user", str(self.config.get("media_admin_user") or "admin"),
+                "--admin-pass", str(self.config.get("media_admin_pass") or ""),
+                "--out-dir", str(self.etc_dir), "--key-group", SERVICE_USER]
+        ok = self._wire_script("hub-keys", args, qbit_login=False)
+        for name in ("radarr", "sonarr", "seerr", "jellyfin"):
+            key_file = self.etc_dir / f"{name}.key"
+            if key_file.exists():
+                self.manifest.add_file(key_file)
+        if ok:
+            self.log("Control Hub media views connected (Radarr, Sonarr, Seerr and Jellyfin keys).")
+
+    def _install_download_doctor(self, module_dir: Path) -> None:
+        """Stuck downloads every 10 minutes, a daily cutoff sweep and a monthly blocklist prune
+        (docs/DOWNLOAD_DOCTOR.md). Watch-only for its first 7 days; MEDIA_STUCK_DOWNLOADS=off stops it."""
+        cron = module_dir / "host" / "cron" / "mediaserver-download-doctor"
+        if not cron.exists():
+            return
+        doctor_dir = self.state_dir / "download-doctor"
+        try:
+            doctor_dir.mkdir(parents=True, exist_ok=True)
+            os.chmod(doctor_dir, 0o755)  # status.json is read by the Control Hub; it holds no secrets
+            self.manifest.add_dir(doctor_dir)
+        except OSError as e:
+            self.warn(f"could not create {doctor_dir}: {e}; Download Doctor not installed")
+            return
+        # The Control Hub's protect / "give 24 h more" buttons write overrides.d/control-hub.json,
+        # which the Doctor (root) reads next to its own overrides.json: setgid, group-writable.
+        overrides_dir = doctor_dir / "overrides.d"
+        try:
+            overrides_dir.mkdir(exist_ok=True)
+            if self.linux:
+                import grp
+
+                os.chown(overrides_dir, 0, grp.getgrnam(SERVICE_USER).gr_gid)
+            os.chmod(overrides_dir, 0o2775)
+            self.manifest.add_dir(overrides_dir)
+        except (KeyError, OSError, ImportError) as e:
+            self.warn(f"could not prepare {overrides_dir}: {e}; the Control Hub cannot protect downloads")
+        install_cron(cron, "mediaserver-download-doctor", self.manifest, variables=self.template_vars())
+        self.log("Installed the Download Doctor: stuck downloads every 10 minutes, watch-only for its first 7 days.")
+
+    def _default_profile_name(self) -> str:
+        slug = str(self.config.get("media_default_profile") or "compact")
+        return "1080p Family" if slug == "family" else "1080p Compact"
+
+    def _apply_release_profiles(self) -> None:
+        """Release profiles from apps/mediaserver/profiles (choices from mediaserver.env), then Seerr."""
+        self.log("Applying release profiles (custom formats, both profiles, size limits, seeding policy)...")
+        args = [
+            "apply", "--host", "127.0.0.1", "--env-file", str(self.etc_dir / "mediaserver.env"),
+            "--data-dir", str(self.config.get("hdd_data", "/mnt/hdd/data")),
+            "--puid", str(self.config.get("puid", 1000)), "--pgid", str(self.config.get("pgid", 1000)),
+        ]
+        if self.linux:
+            # The Control Hub's Release Profiles card shows this at once, before the first 30-minute check.
+            args += ["--status-file", str(self.state_dir / "media-profiles" / "status.json")]
+        applied = self._wire_script("profiles", args)
+        if applied:
+            self.log("Release profiles applied; the Control Hub's Release Profiles card shows drift from now on.")
+        if self.config.get("media_admin_pass"):
+            self._wire_script("seerr", ["--host", "127.0.0.1", "--admin-user", str(self.config.get("media_admin_user") or "admin"),
+                                        "--admin-pass", str(self.config.get("media_admin_pass") or ""),
+                                        "--profile", self._default_profile_name()], qbit_login=False)
 
     def photos_image_override(self) -> "tuple[bool, Optional[str]]":
         """
@@ -884,6 +1004,7 @@ class Deployment:
         self.log(f"Homelab Blueprint {BLUEPRINT_VERSION} provisioning: modules={', '.join(self.modules)}")
 
         self.step_storage()
+        self.step_release_preferences()
         self.step_environment()
         self.step_service_user()
 

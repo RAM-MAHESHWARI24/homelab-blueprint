@@ -35,7 +35,7 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="css/style.css?v=41" />
+  <link rel="stylesheet" href="css/style.css?v=52" />
 </head>
 <body>
   <a href="#main-content" class="skip-link">Skip to main content</a>
@@ -470,6 +470,122 @@
           </div>
         </section>
 
+        <!-- Download Doctor: stuck downloads, daily sweep, compact replacement (media pipeline plan 9.2) -->
+        <section class="panels console-sheet" id="download-doctor-panel" aria-labelledby="download-doctor-heading" hidden>
+          <div class="panel panel-head-strip panel-header-wrap">
+            <div class="panel-title-group">
+              <h2 id="download-doctor-heading">Download Doctor</h2>
+              <span class="panel-subtitle card-summary">Checking the Download Doctor&hellip;</span>
+            </div>
+            <div class="panel-actions">
+              <span id="doctor-mode-pill" class="badge-status-unknown">Checking&hellip;</span>
+            </div>
+          </div>
+          <div id="doctor-body" class="doctor-body">
+            <div class="empty-state">Checking the Download Doctor&hellip;</div>
+          </div>
+        </section>
+
+        <!-- Release profiles: pack drift checks, re-apply, wizard choices, 1080p Family titles (media pipeline plan 9.3) -->
+        <section class="panels console-sheet" id="release-profiles-panel" aria-labelledby="release-profiles-heading" hidden>
+          <div class="panel panel-head-strip panel-header-wrap">
+            <div class="panel-title-group">
+              <h2 id="release-profiles-heading">Release Profiles</h2>
+              <span class="panel-subtitle card-summary">Checking the release profiles&hellip;</span>
+            </div>
+            <div class="panel-actions">
+              <span id="profiles-state-pill" class="badge-status-unknown">Checking&hellip;</span>
+              <button type="button" id="btn-profiles-check" class="btn-secondary">Check now</button>
+              <button type="button" id="btn-profiles-apply" class="btn-secondary">Re-apply</button>
+            </div>
+          </div>
+          <div id="profiles-body" class="doctor-body">
+            <div class="empty-state">Checking the release profiles&hellip;</div>
+          </div>
+          <div class="doctor-body profiles-extra">
+            <details id="profiles-prefs-details" class="profiles-details">
+              <summary>Change release preferences</summary>
+              <form id="profiles-prefs-form" class="profiles-prefs" novalidate>
+                <div class="form-field">
+                  <label for="profiles-pref-language">Second audio language</label>
+                  <select id="profiles-pref-language" class="form-input"></select>
+                </div>
+                <div class="form-field">
+                  <label for="profiles-pref-default">Default profile for new requests</label>
+                  <select id="profiles-pref-default" class="form-input"></select>
+                </div>
+                <fieldset class="form-field profiles-codecs">
+                  <legend>The TVs and players decode</legend>
+                  <label><input type="checkbox" name="codec" value="hevc" /> HEVC (x265)</label>
+                  <label><input type="checkbox" name="codec" value="av1" /> AV1</label>
+                  <label><input type="checkbox" name="codec" value="dv" /> Dolby Vision without HDR10</label>
+                </fieldset>
+                <div class="form-field">
+                  <label for="profiles-pref-seeding">Seeding</label>
+                  <select id="profiles-pref-seeding" class="form-input">
+                    <option value="while-it-helps">Seed while it helps (ratio 1, 24 h)</option>
+                    <option value="off">No seeding after download</option>
+                  </select>
+                </div>
+                <div class="form-field">
+                  <label for="profiles-pref-stuck">Stuck downloads</label>
+                  <select id="profiles-pref-stuck" class="form-input">
+                    <option value="replace">Replace them automatically (Download Doctor)</option>
+                    <option value="off">Leave them alone</option>
+                  </select>
+                </div>
+                <div class="profiles-prefs-actions">
+                  <button type="submit" id="btn-profiles-save" class="btn-primary">Save and re-apply</button>
+                  <p id="profiles-prefs-note" class="doctor-note"></p>
+                </div>
+              </form>
+            </details>
+            <details id="profiles-titles-details" class="profiles-details">
+              <summary id="profiles-titles-summary">1080p Family titles</summary>
+              <p class="doctor-note">Titles on 1080p Family only download releases with the second audio language. Moving a title starts a search at once.</p>
+              <form id="profiles-title-search" class="profiles-title-search" role="search">
+                <label for="profiles-title-query" class="sr-only">Find a title in the library</label>
+                <input type="search" id="profiles-title-query" class="form-input search-input" placeholder="Find a movie or series&hellip;" autocomplete="off" />
+                <button type="submit" class="btn-secondary">Search</button>
+              </form>
+              <div id="profiles-titles-list" aria-live="polite"></div>
+            </details>
+          </div>
+        </section>
+
+        <!-- Library insights and indexer scoreboard (media pipeline plan 9.4) -->
+        <section class="panels console-sheet" id="library-insights-panel" aria-labelledby="library-insights-heading" hidden>
+          <div class="panel panel-head-strip panel-header-wrap">
+            <div class="panel-title-group">
+              <h2 id="library-insights-heading">Library Insights</h2>
+              <span class="panel-subtitle card-summary">Reading the library&hellip;</span>
+            </div>
+            <div class="panel-actions">
+              <button type="button" id="btn-insights-refresh" class="btn-secondary">Re-scan library</button>
+            </div>
+          </div>
+          <div id="insights-body" class="doctor-body" aria-live="polite">
+            <div class="empty-state">Reading the library&hellip;</div>
+          </div>
+          <div id="insights-lists" class="doctor-body insights-lists"></div>
+        </section>
+
+        <section class="panels console-sheet" id="requests-cleanup-panel" aria-labelledby="requests-cleanup-heading" hidden>
+          <div class="panel panel-head-strip panel-header-wrap">
+            <div class="panel-title-group">
+              <h2 id="requests-cleanup-heading">Requests &amp; Cleanup</h2>
+              <span class="panel-subtitle card-summary">Checking requests&hellip;</span>
+            </div>
+            <div class="panel-actions">
+              <button type="button" id="btn-requests-refresh" class="btn-secondary">Refresh</button>
+            </div>
+          </div>
+          <div id="requests-body" class="doctor-body" aria-live="polite">
+            <div class="empty-state">Checking requests&hellip;</div>
+          </div>
+          <div id="requests-lists" class="doctor-body insights-lists"></div>
+        </section>
+
         <!-- Media Pipeline Operations: Indexers, Requests, Calendar & Library (Phase 3A) -->
         <section class="panels console-sheet" id="media-hub-panel">
           <div class="panel panel-head-strip panel-header-wrap">
@@ -515,6 +631,15 @@
                 <span id="updates-check-label">Check Releases</span>
               </button>
             </div>
+          </div>
+
+          <div class="updates-channel" id="updates-channel" hidden>
+            <span class="updates-channel-label" id="updates-channel-label">Blueprint channel</span>
+            <div class="segmented-group" role="group" aria-labelledby="updates-channel-label">
+              <button type="button" class="pill-btn" data-channel="stable" aria-pressed="true">Stable</button>
+              <button type="button" class="pill-btn" data-channel="develop" aria-pressed="false">Develop</button>
+            </div>
+            <span class="updates-channel-note" id="updates-channel-note"></span>
           </div>
 
           <div id="updates-job-banner" class="inline-callout is-info" hidden></div>
@@ -2207,6 +2332,34 @@
           </div>
         </section>
 
+        <section aria-labelledby="alerts-family-title">
+          <h3 class="alerts-section-title" id="alerts-family-title">Family notifications</h3>
+          <p class="alerts-help">"Ready to watch on the TV" when a new film or episode arrives, with its audio languages. Upgrades and compact replacements are not announced. Sent to a separate ntfy topic or Telegram chat for the household, using the server and bot set under Channels, and held during quiet hours.</p>
+          <div class="form-check-row">
+            <input type="checkbox" id="alerts-family-enabled" />
+            <label for="alerts-family-enabled">Send family notifications</label>
+          </div>
+          <div class="form-check-row">
+            <input type="checkbox" id="alerts-family-episodes" />
+            <label for="alerts-family-episodes">Include new episodes (not only films)</label>
+          </div>
+          <div class="form-field">
+            <label for="alerts-family-ntfy">Family ntfy topic</label>
+            <div class="alerts-input-row">
+              <input type="text" id="alerts-family-ntfy" class="form-input" spellcheck="false" autocomplete="off" />
+              <button type="button" class="btn-secondary" id="alerts-family-ntfy-new">New topic</button>
+            </div>
+          </div>
+          <div class="form-field">
+            <label for="alerts-family-telegram">Family Telegram chat id</label>
+            <input type="text" id="alerts-family-telegram" class="form-input" spellcheck="false" autocomplete="off" />
+          </div>
+          <div class="alerts-channel-actions">
+            <button type="button" class="btn-secondary" id="alerts-family-test">Send test</button>
+            <span class="alerts-channel-status" id="alerts-family-status" aria-live="polite"></span>
+          </div>
+        </section>
+
         <section aria-labelledby="alerts-history-title">
           <h3 class="alerts-section-title" id="alerts-history-title">Recent</h3>
           <ol class="alerts-list" id="alerts-history"></ol>
@@ -2330,6 +2483,6 @@
   </div>
 
   <script src="/js/auth.js?v=6"></script>
-  <script type="module" src="/js/app.js?v=41"></script>
+  <script type="module" src="/js/app.js?v=52"></script>
 </body>
 </html>

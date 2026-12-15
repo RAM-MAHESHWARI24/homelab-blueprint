@@ -129,8 +129,8 @@ def _disk_free_stats(path_str):
         usage = shutil.disk_usage(path_str)
         if usage.total <= 0:
             return None, None, None
-        free_gb = round(usage.free / (1024**3), 1)
-        total_gb = round(usage.total / (1024**3), 1)
+        free_gb = round(usage.free / 1e9, 1)
+        total_gb = round(usage.total / 1e9, 1)
         used_pct = round((usage.used / usage.total) * 100, 1)
         return free_gb, total_gb, used_pct
     except OSError:
@@ -292,9 +292,9 @@ def _gdrive_from_status(status_data):
     used_b = used_b or 0
     free_b = free_b if free_b is not None else max(0, total_b - used_b)
     return {
-        "total_gb": round(total_b / (1024**3), 1),
-        "used_gb": round(used_b / (1024**3), 1),
-        "free_gb": round(free_b / (1024**3), 1),
+        "total_gb": round(total_b / 1e9, 1),
+        "used_gb": round(used_b / 1e9, 1),
+        "free_gb": round(free_b / 1e9, 1),
         "used_percent": round((used_b / total_b) * 100, 1),
     }, None
 
@@ -342,7 +342,7 @@ def fetch_immich_library_telemetry(force=False):
             if dumps:
                 dumps.sort(reverse=True)
                 size_bytes = os.path.getsize(os.path.join(BACKUP_DIR, dumps[0]))
-                dump_size = f"{round(size_bytes / (1024**2), 1)} MB"
+                dump_size = f"{round(size_bytes / 1e6, 1)} MB"
                 dump_reason = None
     except Exception as exc:
         dump_reason = str(exc)[:140]
@@ -409,7 +409,7 @@ def get_backup_status():
                 dumps.sort(reverse=True)
                 latest_db_name = dumps[0]
                 size_bytes = os.path.getsize(os.path.join(BACKUP_DIR, latest_db_name))
-                latest_db_size = f"{round(size_bytes / (1024**2), 1)} MB"
+                latest_db_size = f"{round(size_bytes / 1e6, 1)} MB"
     except Exception:
         pass
 
@@ -436,7 +436,7 @@ def get_backup_status():
         if not latest_db_name and status_data.get("dump_file"):
             latest_db_name = status_data.get("dump_file")
         if latest_db_size is None and isinstance(status_data.get("dump_bytes"), (int, float)):
-            latest_db_size = f"{round(status_data['dump_bytes'] / (1024**2), 1)} MB"
+            latest_db_size = f"{round(status_data['dump_bytes'] / 1e6, 1)} MB"
         reason = None if backup_status == "synced" else last_message
     elif BACKUP_LOG_FILE and os.path.exists(BACKUP_LOG_FILE):
         log_stage = 0

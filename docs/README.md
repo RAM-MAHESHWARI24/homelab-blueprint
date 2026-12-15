@@ -103,21 +103,29 @@ Find the most efficient entry point based on your current task:
   * *Why it matters:* Complete setup for Intel `/dev/dri` render nodes, group permissions (`render`/`video`), low-power tone mapping, and driver selection across Gen 7 to Gen 14 CPUs.
 * **[Low-Power Direct Play Guide](HASWELL_DIRECT_PLAY_GUIDE.md)**
   * *Why it matters:* Optimization handbook for budget mini-PCs (Haswell Gen 4, Skylake, N100) to achieve 100% Direct Play and avoid transcoding bottlenecks.
+* **[Release Profiles and Dual Audio](MEDIA_RELEASE_PROFILES.md)**
+  * *Why it matters:* How Radarr and Sonarr rank releases, the `1080p Compact` and `1080p Family` profiles, changing the second language, moving from Recyclarr, a "why isn't it downloading?" checklist, and the seeding policy.
+* **[Download Doctor](DOWNLOAD_DOCTOR.md)**
+  * *Why it matters:* Stuck downloads (metadata stuck, dead swarms, stalled forever) are replaced through Radarr/Sonarr so the next-best release is grabbed; sleep-aware strikes, safety rails, a watch-only first week, a daily upgrade sweep and monthly blocklist pruning.
+* **[Playing over SMB with Nova Video Player](SMB_PLAYBACK_WITH_NOVA.md)**
+  * *Why it matters:* Watching the library on Android TVs from the Samba share: NFO metadata owned by Radarr/Sonarr, preferred audio and subtitle language, which codecs to allow, resume files and naming.
 * **[Power Management & RTC Wake](POWER_MANAGEMENT_RTCWAKE.md)**
   * *Why it matters:* Deep-dive into automated ACPI S3 Suspend-to-RAM (~1.2W) at midnight, CMOS hardware RTC wakeup alarms at 06:00 AM, and active download/SMB safety checks.
 
 ### 3. Day-to-Day Operations & Control Hub
 
 * **[Installing v2 on an Existing Server](INSTALL_ON_EXISTING_SERVER.md)**
-  * *Why it matters:* Backup, reuse of the existing Immich database password and version, cut-over and rollback for a host that already runs these apps.
+  * *Why it matters:* Backup, reuse of an existing Immich database password/version, cut-over/rollback, and upgrading or syncing host helpers on an already-installed v2 server.
 * **[Control Hub Alerts: Channels and Setup](CONTROL_HUB_ALERTS.md)**
   * *Why it matters:* What triggers an alert and step-by-step setup for ntfy (public, account or self-hosted with a password), Telegram, Discord and email, with quiet hours and error fixes.
+* **[Control Hub media cards](../apps/control-hub/README.md)**
+  * *Why it matters:* What the Apps and Overview cards show for the media pipeline: the download queue and Download Doctor, release profiles and drift, library insights and the indexer scoreboard, the request tracker ("why isn't it downloading?") and cleanup suggestions, the activity feed, and what each TV is playing.
 * **[Control Hub Configuration Center](CONTROL_HUB_CONFIGURATION_CENTER.md)**
   * *Why it matters:* Architectural guide to the 5-view Operations Console at `:7575`, real-time 13-service port polling, live `os.link` storage testing, 120-second Netplan static IP confirmation, and AI Copilot diagnostics.
 * **[Control Hub Improvement & De-AI Redesign Plan](../Control%20Hub%20Improvement%20Plan.md)**
-  * *Why it matters:* Complete audit history, Pivot Phases A & B implementation record, and the Pivot Phase C full-depth Hallmark `Console` (`console: graphite` / `console: paper`) + Impeccable redesign specification.
+  * *Why it matters:* Complete audit history, Pivot Phases A–C Hallmark `Console` redesign, Phase 1–4 feature delivery through `v2.2.0`, and post-release operational next steps.
 * **[Control Hub Visual History](CONTROL_HUB_VISUAL_HISTORY.md)**
-  * *Why it matters:* Side-by-side automated Playwright captures tracking every Control Hub UI revision across `Overview` (Dark & Light) and `Apps`.
+  * *Why it matters:* Side-by-side automated Playwright captures tracking every Control Hub UI revision across `Overview` (Dark & Light) and `Apps` through `v2.2.0`.
 * **[Master Verification & Test Report](HOMELAB_VERIFICATION_AND_TEST_REPORT.md)**
   * *Why it matters:* Complete test documentation including 13 visual proof screenshots, risk matrices, and deployment verification artifacts.
 * **[Early Setup Wizard Test Results](SETUP_WIZARD_TEST_RESULTS.md)**
@@ -162,6 +170,8 @@ Key architectural choices are recorded with their problem context and trade-offs
 * **[ADR-0001: Single ext4 Mount for Atomic 0-I/O Hardlinks](adr/0001-single-mount-atomic-hardlinks.md)**
 * **[ADR-0002: Zero-Dependency Standard-Library-Only Setup Wizard](adr/0002-zero-dependency-setup-wizard.md)**
 * **[ADR-0003: ACPI S3 Suspend-to-RAM with RTC Wake vs Continuous Idle](adr/0003-acpi-s3-sleep-guard-power-automation.md)**
+* **[ADR-0004: Repo-Owned Release Profiles Replace Recyclarr](adr/0004-repo-owned-release-profiles.md)**
+* **[ADR-0005: A Native Download Doctor Replaces Stuck Downloads Through the Apps](adr/0005-download-doctor.md)**
 
 ---
 
@@ -178,7 +188,7 @@ Every primary module in this monorepo includes a dedicated, colocated `README.md
 │   ├── control-hub/README.md                # 5-View Operations Console & Host Telemetry Daemon
 │   ├── mediaserver/README.md                # Docker Compose Media Stack (Jellyfin, *arrs, qBit)
 │   ├── noodle-gallery/README.md             # Photo Cloud, PostgreSQL VectorChord & Face Recognition
-│   ├── tv_autoupdater/README.md             # Smart TV Fleet ADB Wireless App Synchronizer
+│   ├── tv-autoupdater/README.md             # Smart TV Fleet ADB Wireless App Synchronizer
 │   └── immich-face-xmp-exporter/README.md   # Non-Destructive Bidirectional Face XMP Sidecar Sync
 ├── system/README.md                         # Host Systemd Services, Cron Jobs & Sleep Daemons
 └── testing/README.md                        # Master QA Verification Plan & CI Automation

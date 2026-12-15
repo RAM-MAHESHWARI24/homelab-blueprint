@@ -53,7 +53,45 @@ try:
 except Exception:
     tv_updater = None
 
+from core import smb_activity
+
 tv_updater_bp = Blueprint("tv_updater", __name__)
+
+_names_lock = threading.Lock()
+_names_cache = {"at": -1e9, "names": {}}
+NAMES_TTL_SEC = 60.0
+
+
+def tv_names_by_ip() -> dict:
+    """{last known IP: name} for each TV, from the module's files only (no ADB).
+
+    The name is the one the dashboard shows: the user's nickname, else the
+    profile name. Used to say which TV is playing from the Samba share.
+    """
+    if tv_updater is None or not tv_module_installed():
+        return {}
+    now = time.monotonic()
+    with _names_lock:
+        if now - _names_cache["at"] < NAMES_TTL_SEC:
+            return dict(_names_cache["names"])
+    names = {}
+    try:
+        cached_ips = tv_updater.load_cached_ips() or {}
+        nicknames = tv_updater.load_nicknames() or {}
+        for profile in tv_updater.get_target_profiles() or []:
+            pid = profile.get("id")
+            ip = cached_ips.get(pid) or profile.get("default_ip")
+            name = nicknames.get(pid) or profile.get("name")
+            if ip and name:
+                names[str(ip)] = str(name)
+    except Exception:
+        names = {}
+    with _names_lock:
+        _names_cache.update(at=now, names=names)
+    return dict(names)
+
+
+smb_activity.set_name_source(tv_names_by_ip)
 
 tv_deploy_lock = threading.Lock()
 is_deploying_tv = False

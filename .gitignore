@@ -72,3 +72,6 @@ testing/vm/reports/gui/
 
 # Personal Claude Code settings
 .claude/settings.local.json
+
+# Control Hub runtime cache written when tests run without HUB_CACHE_DIR
+apps/control-hub/storage_history.json

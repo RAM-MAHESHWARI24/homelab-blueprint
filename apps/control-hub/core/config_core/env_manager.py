@@ -117,6 +117,26 @@ def _external_mount_path(config: Dict[str, Any]) -> str:
     return path
 
 
+def _release_preference_env(config: Dict[str, Any]) -> Dict[str, str]:
+    """MEDIA_* keys for mediaserver.env from the wizard's media_* answers (validated by
+    setup/installer/release_prefs.py before rendering; the defaults match it)."""
+    profiles = config.get("media_profiles", True)
+    if not isinstance(profiles, bool):
+        profiles = str(profiles).strip().lower() in ("1", "on", "true", "yes")
+    codecs = config.get("media_codecs", ["hevc"])
+    if isinstance(codecs, str):
+        codecs = [c for c in codecs.split(",") if c.strip()]
+    return {
+        "MEDIA_PROFILES": "on" if profiles else "off",
+        "MEDIA_SECOND_LANGUAGE": str(config.get("media_second_language") or ""),
+        "MEDIA_DEFAULT_PROFILE": str(config.get("media_default_profile") or "compact"),
+        "MEDIA_CODECS": ",".join(str(c).strip().lower() for c in codecs),
+        "MEDIA_SEEDING": str(config.get("media_seeding") or "while-it-helps"),
+        "MEDIA_STUCK_DOWNLOADS": str(config.get("media_stuck_downloads") or "replace"),
+        "MEDIA_PUBLIC_TRACKERS": "off" if config.get("media_public_trackers") is False else "on",
+    }
+
+
 def sync_all_blueprint_envs(base_dir: str, config: Dict[str, Any], env_dir: Optional[str] = None) -> Dict[str, Any]:
     """
     Renders every module's environment file from its .env.example template.
@@ -228,6 +248,8 @@ def sync_all_blueprint_envs(base_dir: str, config: Dict[str, Any], env_dir: Opti
                 "DNS_SECONDARY": (config.get("dns_servers") or ["1.1.1.1", "8.8.8.8"])[-1],
                 "MEDIA_ADMIN_USER": config.get("media_admin_user", "admin"),
                 "MEDIA_ADMIN_PASS": media_admin_pass,
+                # Release preferences (Setup Wizard step; applied by wire_arr.py profiles apply)
+                **_release_preference_env(config),
             },
         )
     )
@@ -307,7 +329,17 @@ def sync_all_blueprint_envs(base_dir: str, config: Dict[str, Any], env_dir: Opti
             except json.JSONDecodeError:
                 tv_data = {}
 
+        tv_target = (out_dir / "tv-autoupdater.json") if out_dir else (tv_dir / "config.json")
         tv_ips = config.get("tv_ips", [])
+        if not tv_ips and tv_target.is_file():
+            # The template ships no TVs. Keep the ones an earlier render or the owner put in,
+            # so re-rendering on an upgrade or a settings change never drops a configured TV.
+            try:
+                existing = json.loads(tv_target.read_text(encoding="utf-8")).get("target_profiles")
+            except (OSError, ValueError, AttributeError):
+                existing = None
+            if isinstance(existing, list) and existing:
+                tv_data["target_profiles"] = existing
         if tv_ips:
             tv_data["target_profiles"] = [
                 {
@@ -320,7 +352,6 @@ def sync_all_blueprint_envs(base_dir: str, config: Dict[str, Any], env_dir: Opti
                 for idx, ip in enumerate(tv_ips)
             ]
 
-        tv_target = (out_dir / "tv-autoupdater.json") if out_dir else (tv_dir / "config.json")
         write_env_file(str(tv_target), json.dumps(tv_data, indent=2) + "\n", mode=stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP)
         if out_dir:
             _link_into_module(tv_target, tv_dir, "config.json")

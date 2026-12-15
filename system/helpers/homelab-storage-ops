@@ -5,13 +5,15 @@ Homelab Blueprint root helper for storage SMART diagnostics & safe cleanup.
 Usage:
     homelab-storage-ops smart
     homelab-storage-ops scan
-    homelab-storage-ops clean {qbit_logs|old_dumps}
+    homelab-storage-ops clean {qbit_logs|old_dumps|recycle_verified}
 
 Security & Safety:
     - Takes NO arbitrary path arguments from callers; reads configured directories
       from /etc/homelab/control-hub.env (with safe defaults).
     - Uses explicit argument lists (never shell=True).
     - Never touches active `qbittorrent.log` or the newest 3 backup dumps per store.
+    - In the media recycle bin, deletes only titles whose every video has a replacement
+      in the library (same folder name, same SxxEyy for episodes); nothing outside it.
 """
 
 from __future__ import annotations
@@ -31,6 +33,10 @@ _SAFE_DEV_RE = re.compile(r"^(sd[a-z]+|nvme\d+n\d+|vd[a-z]+|hd[a-z]+)$")
 _QBIT_ROTATED_RE = re.compile(r"^qbittorrent\.log\.bak\d*$")
 _PHOTO_DUMP_RE = re.compile(r"^immich_db_\d{8}_\d{6}\.sql\.gz$")
 _MEDIA_DUMP_RE = re.compile(r"^media_config_\d{8}_\d{6}\.tar\.zst$")
+VIDEO_EXT = {".mkv", ".mp4", ".avi", ".m4v", ".ts", ".mov", ".wmv", ".mpg", ".mpeg"}
+_EPISODE_RE = re.compile(r"S(\d{1,2})E(\d{2,3})", re.IGNORECASE)
+_YEAR_RE = re.compile(r"\s*\(\d{4}\)\s*$")
+RECYCLE_TITLES_SHOWN = 200
 
 
 def _load_env() -> Dict[str, str]:
@@ -53,10 +59,15 @@ def _resolve_paths(env: Dict[str, str]) -> Dict[str, Path]:
     qbit_logs = Path(env.get("QBIT_LOG_DIR") or (appdata / "mediaserver" / "qbittorrent" / "qBittorrent" / "logs"))
     photo_backups = Path(env.get("BACKUP_DIR") or "/var/lib/homelab/photo-backups")
     media_backups = Path(env.get("MEDIA_BACKUP_DIR") or "/var/lib/homelab/media-backups")
+    data = env.get("HDD_DATA") or ""
+    media = Path(data) / "media" if data else None
+    recycle = env.get("MEDIA_RECYCLE_DIR") or (str(media / ".recycle") if media else "")
     return {
         "qbit_logs": qbit_logs,
         "photo_backups": photo_backups,
         "media_backups": media_backups,
+        "recycle": Path(recycle) if recycle else None,
+        "libraries": [media / "tv", media / "movies"] if media else [],
     }
 
 
@@ -220,6 +231,139 @@ def _find_excess_dumps(photo_dir: Path, media_dir: Path, keep: int = KEEP_DUMPS)
     return len(excess), total_bytes, excess
 
 
+# ------------------------------------------------------------------ media recycle bin
+def _norm_title(name: str) -> str:
+    return _YEAR_RE.sub("", name).strip().lower()
+
+
+def _videos_under(folder: Path) -> List[str]:
+    names: List[str] = []
+    for _root, _dirs, files in os.walk(folder, followlinks=False):
+        names += [f for f in files if Path(f).suffix.lower() in VIDEO_EXT]
+    return names
+
+
+def _episode_code(name: str) -> Optional[str]:
+    m = _EPISODE_RE.search(name)
+    return f"S{int(m.group(1)):02d}E{int(m.group(2)):02d}" if m else None
+
+
+def _recycle_report(paths: Dict[str, Any]) -> Dict[str, Any]:
+    """One row per title folder in the recycle bin. A title is verified when every video in it
+    has a replacement in the library: a folder of the same name (the year may differ) holding a
+    video with the same SxxEyy, or any video for a film. A title with no videos left (NFO and
+    thumbnail leftovers) is verified too. `frees_bytes` counts only files with no other hard
+    link: a file still linked from a seeding torrent frees nothing when deleted here."""
+    recycle = paths.get("recycle")
+    if not recycle or not Path(recycle).is_dir():
+        return {"present": False, "path": str(recycle or ""), "titles": [], "bytes": 0, "frees_bytes": 0,
+                "verified_bytes": 0, "verified_frees_bytes": 0, "unverified": 0}
+    recycle = Path(recycle)
+    library: Dict[str, List[Path]] = {}
+    for lib in paths.get("libraries") or []:
+        try:
+            with os.scandir(lib) as it:
+                for e in it:
+                    if e.is_dir(follow_symlinks=False):
+                        library.setdefault(e.name.lower(), []).append(Path(e.path))
+                        library.setdefault("~" + _norm_title(e.name), []).append(Path(e.path))
+        except OSError:
+            continue
+    video_cache: Dict[str, List[str]] = {}
+    groups: Dict[str, List[Path]] = {}
+    for root, _dirs, files in os.walk(recycle, followlinks=False):
+        rel = Path(root).relative_to(recycle)
+        top = rel.parts[0] if rel.parts else ""
+        for f in files:
+            groups.setdefault(top, []).append(Path(root) / f)
+    rows = []
+    for top, files in sorted(groups.items()):
+        size = frees = 0
+        newest = oldest = None
+        missing: List[str] = []
+        videos = 0
+        matches = (library.get(top.lower()) or library.get("~" + _norm_title(top)) or []) if top else []
+        lib_videos: List[str] = []
+        for m in matches:
+            key = str(m)
+            if key not in video_cache:
+                video_cache[key] = [v.lower() for v in _videos_under(m)]
+            lib_videos += video_cache[key]
+        for p in files:
+            try:
+                st = p.lstat()
+            except OSError:
+                continue
+            size += st.st_size
+            if st.st_nlink <= 1:
+                frees += st.st_size
+            newest = max(newest or st.st_mtime, st.st_mtime)
+            oldest = min(oldest or st.st_mtime, st.st_mtime)
+            if p.suffix.lower() not in VIDEO_EXT:
+                continue
+            videos += 1
+            code = _episode_code(p.name)
+            if not top or not matches:
+                missing.append(p.name)
+            elif code and not any(code.lower() in v for v in lib_videos):
+                missing.append(code)
+            elif not code and not lib_videos:
+                missing.append(p.name)
+        reason = None
+        if missing:
+            reason = ("not in the library (deleted on purpose?)" if not matches
+                      else "no library file for " + ", ".join(sorted(set(missing))[:6]))
+        rows.append({"title": top or "(loose files)", "files": len(files), "videos": videos, "bytes": size,
+                     "frees_bytes": frees, "verified": not missing, "reason": reason,
+                     "newest": int(newest) if newest else None, "oldest": int(oldest) if oldest else None})
+    verified = [r for r in rows if r["verified"]]
+    return {"present": True, "path": str(recycle),
+            "titles": sorted(rows, key=lambda r: -r["bytes"])[:RECYCLE_TITLES_SHOWN], "title_count": len(rows),
+            "bytes": sum(r["bytes"] for r in rows), "frees_bytes": sum(r["frees_bytes"] for r in rows),
+            "verified_bytes": sum(r["bytes"] for r in verified),
+            "verified_frees_bytes": sum(r["frees_bytes"] for r in verified),
+            "unverified": len(rows) - len(verified)}
+
+
+def _clean_recycle_verified(paths: Dict[str, Any]) -> Dict[str, Any]:
+    report = _recycle_report(paths)
+    if not report["present"]:
+        return {"ok": False, "error": "Media recycle bin not found (HDD_DATA or MEDIA_RECYCLE_DIR in control-hub.env)."}
+    recycle = Path(report["path"]).resolve()
+    deleted = freed = 0
+    titles = []
+    for row in report["titles"]:
+        if not row["verified"] or row["title"] == "(loose files)":
+            continue
+        folder = (recycle / row["title"]).resolve()
+        if folder.parent != recycle or folder.is_symlink() or not folder.is_dir():
+            continue
+        for root, dirs, files in os.walk(folder, topdown=False, followlinks=False):
+            for f in files:
+                p = Path(root) / f
+                try:
+                    st = p.lstat()
+                    p.unlink()
+                    deleted += 1
+                    freed += st.st_size if st.st_nlink <= 1 else 0
+                except OSError:
+                    pass
+            for d in dirs:
+                try:
+                    (Path(root) / d).rmdir()
+                except OSError:
+                    pass
+        try:
+            folder.rmdir()
+        except OSError:
+            pass
+        titles.append(row["title"])
+    kept = report["unverified"]
+    return {"ok": True, "target": "recycle_verified", "deleted_count": deleted, "freed_bytes": freed, "titles": titles,
+            "message": f"Removed {len(titles)} title(s) from the recycle bin, freeing {round(freed / 1e9, 1)} GB."
+                       + (f" Kept {kept} title(s) without a replacement in the library." if kept else "")}
+
+
 def cmd_scan() -> Dict[str, Any]:
     paths = _resolve_paths(_load_env())
     q_count, q_bytes, _ = _find_qbit_rotated_logs(paths["qbit_logs"])
@@ -228,6 +372,7 @@ def cmd_scan() -> Dict[str, Any]:
         "ok": True,
         "qbit_logs": {"count": q_count, "bytes": q_bytes, "path": str(paths["qbit_logs"])},
         "old_dumps": {"count": d_count, "bytes": d_bytes, "keep": KEEP_DUMPS},
+        "recycle": _recycle_report(paths),
     }
 
 
@@ -237,6 +382,8 @@ def cmd_clean(target: str) -> Dict[str, Any]:
         _, _, targets = _find_qbit_rotated_logs(paths["qbit_logs"])
     elif target == "old_dumps":
         _, _, targets = _find_excess_dumps(paths["photo_backups"], paths["media_backups"])
+    elif target == "recycle_verified":
+        return _clean_recycle_verified(paths)
     else:
         return {"ok": False, "error": f"Unknown cleanup target: {target}"}
 
@@ -256,7 +403,7 @@ def cmd_clean(target: str) -> Dict[str, Any]:
         "target": target,
         "deleted_count": deleted,
         "freed_bytes": freed,
-        "message": f"Removed {deleted} item(s), freeing {round(freed / (1024**2), 1)} MB.",
+        "message": f"Removed {deleted} item(s), freeing {round(freed / 1e6, 1)} MB.",
     }
 
 

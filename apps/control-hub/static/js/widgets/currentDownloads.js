@@ -11,6 +11,8 @@ import { escapeHtml } from "../shared/formatters.js";
 import { openModal, registerModal } from "../shared/modal.js";
 import { showToast } from "../shared/toast.js";
 import { renderOverview } from "./overview.js";
+import { appLink, runDoctorAction } from "./downloadDoctor.js";
+import { familySwitch, familySwitchLabel, familySwitchTarget } from "./releaseProfiles.js";
 
 const torrentTotalDl = $("torrent-total-dl");
 const torrentTotalUp = $("torrent-total-up");
@@ -32,9 +34,10 @@ async function runTorrentAction(hash, name, action, triggerEl = null, deleteFile
   if (action === "delete") {
     const ok = await confirmAction({
       title: deleteFiles ? "Delete Torrent & Files?" : "Remove Torrent from Queue?",
-      message: deleteFiles
+      message: (deleteFiles
         ? `Delete "${name}" and erase downloaded files from disk?`
-        : `Remove "${name}" from qBittorrent (downloaded files stay on disk)?`,
+        : `Remove "${name}" from qBittorrent (downloaded files stay on disk)?`)
+        + " If Radarr or Sonarr is waiting for it, it is removed through that app instead, which blocklists the release and searches again.",
       confirmLabel: deleteFiles ? "Delete Files" : "Remove Torrent",
       danger: deleteFiles,
       triggerEl,
@@ -50,7 +53,11 @@ async function runTorrentAction(hash, name, action, triggerEl = null, deleteFile
       body: JSON.stringify({ action, delete_files: deleteFiles }),
     });
     const data = await res.json();
-    if (res.ok && data.success) {
+    if (res.ok && data.success && data.via) {
+      const app = data.via.charAt(0).toUpperCase() + data.via.slice(1);
+      showToast(`Removed through ${app}`, `${name}: the release is blocklisted and ${app} searches again.`, "success");
+      lastRenderedKey = "";
+    } else if (res.ok && data.success) {
       showToast("Torrent Updated", `${name}: ${action.replace("_", " ")} applied.`, "success");
       lastRenderedKey = "";
     } else {
@@ -110,7 +117,7 @@ export function renderTorrents(tq = {}) {
 
   if (!torrentDownloadsList) return;
 
-  const key = JSON.stringify([qbStatus, tq.status_message, tq.paused_count, items]);
+  const key = JSON.stringify([qbStatus, tq.status_message, tq.paused_count, items, state.mediaQueueVersion]);
   if (key === lastRenderedKey && torrentDownloadsList.children.length > 0) return;
   lastRenderedKey = key;
 
@@ -168,6 +175,7 @@ export function renderTorrents(tq = {}) {
           </div>
           <div class="torrent-speed-badge font-mono"></div>
         </div>
+        <div class="torrent-media-line" hidden></div>
         <div class="torrent-progress-bar-bg">
           <div class="torrent-progress-bar-fill"></div>
         </div>
@@ -181,9 +189,33 @@ export function renderTorrents(tq = {}) {
           <button type="button" class="btn-secondary btn-tor-down">Priority Down</button>
           <button type="button" class="btn-ghost btn-tor-remove">Remove</button>
           <button type="button" class="btn-ghost btn-tor-delete-files">Delete + Files</button>
+          <button type="button" class="btn-secondary btn-doc-replace" hidden>Replace now</button>
+          <button type="button" class="btn-ghost btn-doc-remove" hidden>Remove only</button>
+          <button type="button" class="btn-ghost btn-doc-protect" hidden>Protect</button>
+          <button type="button" class="btn-ghost btn-doc-extend" hidden>Give 24 h more</button>
+          <button type="button" class="btn-ghost btn-doc-family" hidden></button>
+          <a class="btn-ghost btn-doc-link" hidden target="_blank" rel="noopener noreferrer"></a>
         </div>
       `;
       torrentDownloadsList.appendChild(card);
+    }
+
+    const media = hasHash ? state.mediaQueueByHash.get(String(t.hash).toUpperCase()) : null;
+    const mediaEl = card.querySelector(".torrent-media-line");
+    if (mediaEl) {
+      mediaEl.hidden = !media;
+      if (media) {
+        const badges = [media.profile, media.quality, typeof media.score === "number" ? `score ${media.score}` : null,
+          (media.languages || []).length ? media.languages.join("+") : null, media.indexer]
+          .filter(Boolean).map((b) => `<span class="badge">${escapeHtml(b)}</span>`).join("");
+        const swarm = typeof media.seeds === "number"
+          ? `<span class="badge">${escapeHtml(`${media.seeds} seeds · ${media.peers || 0} peers · availability ${media.availability ?? 0}`)}</span>` : "";
+        const note = media.protected
+          ? '<span class="badge-status-synced">Protected</span>'
+          : (media.doctor_note ? `<span class="badge-status-pending">${escapeHtml(`Download Doctor: ${media.doctor_note}`)}</span>` : "");
+        const blocked = media.app_message ? `<span class="badge-status-error">${escapeHtml(media.app_message)}</span>` : "";
+        mediaEl.innerHTML = `<span class="torrent-media-title">${escapeHtml(media.title)}</span>${badges}${swarm}${note}${blocked}`;
+      }
     }
 
     const nameEl = card.querySelector(".torrent-name");
@@ -228,6 +260,47 @@ export function renderTorrents(tq = {}) {
       if (btnDown) btnDown.onclick = () => runTorrentAction(t.hash, t.name, "decrease_prio", btnDown);
       if (btnRem) btnRem.onclick = () => runTorrentAction(t.hash, t.name, "delete", btnRem, false);
       if (btnDel) btnDel.onclick = () => runTorrentAction(t.hash, t.name, "delete", btnDel, true);
+      // Downloads Radarr/Sonarr own: their actions instead of qBittorrent's deletes.
+      if (btnRem) btnRem.hidden = Boolean(media);
+      if (btnDel) btnDel.hidden = Boolean(media);
+      const docReplace = actWrap.querySelector(".btn-doc-replace");
+      const docRemove = actWrap.querySelector(".btn-doc-remove");
+      const docProtect = actWrap.querySelector(".btn-doc-protect");
+      const docExtend = actWrap.querySelector(".btn-doc-extend");
+      const docLink = actWrap.querySelector(".btn-doc-link");
+      const docFamily = actWrap.querySelector(".btn-doc-family");
+      const familyTarget = media && media.title_id != null ? familySwitchTarget(media.profile) : null;
+      if (docFamily) {
+        docFamily.hidden = !familyTarget;
+        if (familyTarget) {
+          docFamily.textContent = familySwitchLabel(familyTarget);
+          docFamily.onclick = () => familySwitch(media, familyTarget, docFamily);
+        }
+      }
+      [docReplace, docRemove, docProtect, docExtend].forEach((b) => { if (b) b.hidden = !media; });
+      if (media) {
+        const appName = media.app === "sonarr" ? "Sonarr" : "Radarr";
+        if (docReplace) docReplace.onclick = () => runDoctorAction(media, "replace", docReplace);
+        if (docRemove) docRemove.onclick = () => runDoctorAction(media, "remove", docRemove);
+        if (docProtect) {
+          docProtect.textContent = media.protected ? "Unprotect" : "Protect";
+          docProtect.onclick = () => runDoctorAction(media, media.protected ? "unprotect" : "protect", docProtect);
+        }
+        if (docExtend) {
+          docExtend.hidden = Boolean(media.protected);
+          docExtend.onclick = () => runDoctorAction(media, "extend", docExtend);
+        }
+        if (docLink) {
+          const href = appLink(media);
+          docLink.hidden = !href;
+          if (href) {
+            docLink.href = href;
+            docLink.textContent = `Open in ${appName}`;
+          }
+        }
+      } else if (docLink) {
+        docLink.hidden = true;
+      }
     }
   });
 

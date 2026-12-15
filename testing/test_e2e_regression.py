@@ -3,13 +3,14 @@
 Homelab Blueprint - End-to-End Automated Pipeline Regression Suite
 Validates:
   1. Media Ingestion & Atomic Hardlinks (qBittorrent -> Radarr/Sonarr -> Bazarr)
-  2. Recyclarr Profile & Custom Format synchronization
+  2. Release profile pack (apps/mediaserver/profiles) ranking invariants
   3. StorageManager hardlink probe & error handling
   4. Immich / Noodle Gallery Face-to-XMP Exporter & Binary Invariance
   5. Simulated Google Drive Cloud Backup via Rclone with Trash Buffer
   6. Server Suspend & Dynamic Power Management Flags
 """
 
+import json
 import os
 import sys
 import shutil
@@ -29,7 +30,7 @@ from export_faces_to_xmp import build_exiftool_args_for_asset
 
 
 class TestMediaIngestionAndHardlinks(unittest.TestCase):
-    """Module 2 & Module 7: Ingestion, StorageManager Probes, Hardlinks, Renaming, Subtitles & Recyclarr Profiles"""
+    """Module 2 & Module 7: Ingestion, StorageManager Probes, Hardlinks, Renaming, Subtitles & Release Profiles"""
 
     def setUp(self):
         self.test_dir = Path(tempfile.mkdtemp(prefix="homelab_media_test_"))
@@ -98,17 +99,20 @@ class TestMediaIngestionAndHardlinks(unittest.TestCase):
         raw_bytes = sub_file.read_bytes()
         self.assertFalse(raw_bytes.startswith(b"\xef\xbb\xbf"), "Subtitle must NOT contain UTF-8 BOM")
 
-    def test_recyclarr_profile_configuration_validity(self):
-        """TC-MEDIA-E2E-02: Verify Recyclarr Hindi priority score and 1080p Compact limits"""
-        profile_file = REPO_ROOT / "apps" / "mediaserver" / "recyclarr" / "mediaserver-profiles.example.yml"
-        self.assertTrue(profile_file.exists(), "Recyclarr profile template must exist")
-        content = profile_file.read_text(encoding="utf-8")
-
-        self.assertIn("radarr:", content)
-        self.assertIn("sonarr:", content)
-        self.assertIn("WEBDL-1080p", content)
-        # Verify Hindi priority score
-        self.assertIn("+50000", content)
+    def test_release_profile_pack_validity(self):
+        """TC-MEDIA-E2E-02: The repo-owned profile pack ranks one merged HD group, not HDTV-1080p first"""
+        pack_dir = REPO_ROOT / "apps" / "mediaserver" / "profiles"
+        self.assertFalse((REPO_ROOT / "apps" / "mediaserver" / "recyclarr").exists(), "the Recyclarr example was replaced by the pack")
+        for app in ("radarr", "sonarr"):
+            compact = json.loads((pack_dir / "profiles" / f"{app}-1080p-compact.json").read_text(encoding="utf-8"))
+            self.assertEqual(compact["name"], "1080p Compact")
+            top = compact["qualities"][0]
+            self.assertEqual(top.get("group"), "HD", "every acceptable HD quality ties in one group")
+            self.assertEqual(top["qualities"][0], "Bluray-1080p")
+            self.assertIn("HDTV-1080p", top["qualities"], "untagged 1080p sits inside the group, never above it")
+            self.assertEqual(compact["scores"]["Res · 1080p"], 3000)
+            self.assertEqual(compact["min_format_score"], 0)
+            self.assertNotIn("Hindi Audio", json.dumps(compact), "the old +50000 format is gone")
 
 
 class TestPhotoCloudAndFaceXmp(unittest.TestCase):
@@ -343,10 +347,116 @@ class TestSystemPowerAndHostDaemons(unittest.TestCase):
         """TC-SYS-05: Verify server-suspend.sh contains all ADR-0003 stream/download/SMB deferral guards"""
         script_path = REPO_ROOT / "apps" / "control-hub" / "host" / "server-suspend.sh"
         text = script_path.read_text(encoding="utf-8")
-        self.assertIn("smbstatus -S", text)
+        self.assertIn("smbstatus --json", text)
+        self.assertIn("smbstatus -L", text, "Samba without --json falls back to open video files")
+        self.assertNotIn("smbstatus -S", text, "An idle mapped share must not defer sleep (D5)")
         self.assertIn("/api/v2/transfer/info", text)
         self.assertIn("/Sessions", text)
         self.assertIn("Active Jellyfin media playback", text)
+
+    def _run_with_fake_smbstatus(self, json_out=None, locks_out=""):
+        """Runs the dry-run guard with a fake smbstatus first on PATH."""
+        bin_dir = self.test_dir / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "smbstatus.json").write_text(json_out or "", encoding="utf-8")
+        (bin_dir / "smbstatus.locks").write_text(locks_out, encoding="utf-8")
+        fake = bin_dir / "smbstatus"
+        fake.write_text("\n".join([
+            "#!/usr/bin/env bash",
+            "set -euo pipefail",
+            'here="$(cd "$(dirname "$0")" && pwd)"',
+            'case "${1:-}" in',
+            '  --json) [ -s "$here/smbstatus.json" ] || { echo "smbstatus: unknown option --json" >&2; exit 1; }',
+            '          cat "$here/smbstatus.json" ;;',
+            '  -L) cat "$here/smbstatus.locks" ;;',
+            '  *) echo "MediaDrive 100 192.0.2.20 Tue Dec  2 19:32:28 2026 IST" ;;',
+            "esac",
+            "",
+        ]), encoding="utf-8", newline="\n")
+        fake.chmod(0o755)
+        env = os.environ.copy()
+        env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
+        env["SERVER_SUSPEND_LOG"] = str(self.log_file)
+        env["SERVER_SUSPEND_SKIP"] = str(self.skip_file)
+        env["SERVER_SUSPEND_OVERRIDE"] = str(self.override_file)
+        env["SERVER_SUSPEND_CONF"] = str(self.conf_file)
+        env["CONTROL_HUB_ENV"] = str(self.test_dir / "missing.env")
+        env.pop("QBITTORRENT_PASS", None)
+        env.pop("JELLYFIN_API_KEY", None)
+        env["JELLYFIN_KEY_FILE"] = str(self.test_dir / "missing.key")
+        proc = subprocess.run(["bash", str(self.suspend_script), "--dry-run"],
+                              env=env, capture_output=True, text=True,
+                              # a dry run still runs the post-resume ping loop (up to ~90 s
+                              # where ICMP is blocked, as on GitHub runners)
+                              timeout=300)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        return self.log_file.read_text(encoding="utf-8")
+
+    def _smb_json(self, open_files):
+        return json.dumps({
+            "sessions": {"1": {"server_id": {"pid": "100"}, "remote_machine": "192.0.2.20"}},
+            "tcons": {"a": {"service": "MediaDrive", "server_id": {"pid": "100"}, "machine": "192.0.2.20"}},
+            "open_files": open_files,
+        })
+
+    @unittest.skipIf(os.name == "nt", "Bash script execution test requires Linux runner (CI / Ubuntu)")
+    @unittest.skipUnless(shutil.which("jq"), "jq is needed for the smbstatus --json guard")
+    def test_suspend_ignores_idle_smb_mount(self):
+        """TC-SYS-06 (D5): a mapped share with only directory handles open does not defer sleep"""
+        media = self.test_dir / "data"
+        (media / "movies").mkdir(parents=True)
+        log = self._run_with_fake_smbstatus(self._smb_json({
+            f"{media}/movies": {"service_path": str(media), "filename": "movies", "opens": {}},
+            "/.": {"service_path": "/", "filename": ".", "opens": {}},
+        }))
+        self.assertNotIn("[DEFER]", log)
+        self.assertIn("[DRY_RUN]", log)
+
+    @unittest.skipIf(os.name == "nt", "Bash script execution test requires Linux runner (CI / Ubuntu)")
+    @unittest.skipUnless(shutil.which("jq"), "jq is needed for the smbstatus --json guard")
+    def test_suspend_defers_while_video_plays_from_share(self):
+        """TC-SYS-07: an open video file on the share defers sleep and names the file"""
+        media = self.test_dir / "data"
+        folder = media / "movies" / "Dune Part Two (2024)"
+        folder.mkdir(parents=True)
+        (folder / "Dune Part Two (2024).mkv").write_bytes(b"x")
+        log = self._run_with_fake_smbstatus(self._smb_json({
+            f"{media}/movies": {"service_path": str(media), "filename": "movies", "opens": {}},
+            "k": {"service_path": f"{media}/", "filename": "movies/Dune Part Two (2024)/Dune Part Two (2024).mkv",
+                  "opens": {}},
+        }))
+        self.assertIn("[DEFER] A video is playing from the Samba share (Dune Part Two (2024).mkv)", log)
+        self.assertNotIn("[DRY_RUN]", log)
+
+    @unittest.skipIf(os.name == "nt", "Bash script execution test requires Linux runner (CI / Ubuntu)")
+    @unittest.skipUnless(shutil.which("jq"), "jq is needed for the smbstatus --json guard")
+    def test_suspend_defers_while_any_file_is_open(self):
+        """TC-SYS-08: a PC copying a file over the share defers sleep too"""
+        media = self.test_dir / "data"
+        media.mkdir()
+        (media / "photos.zip").write_bytes(b"x")
+        log = self._run_with_fake_smbstatus(self._smb_json({
+            "k": {"service_path": str(media), "filename": "photos.zip", "opens": {}},
+        }))
+        self.assertIn("[DEFER] A file is open on the Samba share (photos.zip)", log)
+
+    @unittest.skipIf(os.name == "nt", "Bash script execution test requires Linux runner (CI / Ubuntu)")
+    def test_suspend_falls_back_to_locked_videos_without_json(self):
+        """TC-SYS-09: Samba before 4.17 (no --json): only an open video in smbstatus -L defers"""
+        idle = self._run_with_fake_smbstatus(None, "No locked files\n")
+        self.assertNotIn("[DEFER]", idle)
+        self.log_file.unlink()
+        shutil.rmtree(self.test_dir / "bin")
+        locks = "\n".join([
+            "Locked files:",
+            "Pid  User(ID)  DenyMode  Access  R/W  Oplock  SharePath  Name  Time",
+            "-------------------------------------------------------------------",
+            "100  1000  DENY_NONE  0x120089  RDONLY  LEASE(RH)  /mnt/data  "
+            "media/movies/Dune (2021)/Dune (2021).mkv   Tue Dec  2 20:54:33 2026",
+            "",
+        ])
+        log = self._run_with_fake_smbstatus(None, locks)
+        self.assertIn("[DEFER] A video is playing from the Samba share (a video file)", log)
 
 
 class TestUniversalHardwareDetection(unittest.TestCase):
@@ -627,6 +737,98 @@ class TestTeardownAndPackagingStandards(unittest.TestCase):
                 helper._run = orig_run
                 helper.ETC_DIR, helper.STATE_DIR, helper.BACKUPS_DIR, helper.HEALTH_TIMEOUT = old_etc, old_state, old_backups, old_timeout
         finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+    def test_homelab_update_helper_develop_channel(self):
+        """TC-UPDATE-HELPER-02: develop channel moves only to a green origin/develop commit, guards branches, rolls back"""
+        import importlib.util
+        from importlib.machinery import SourceFileLoader
+
+        helper_path = REPO_ROOT / "system" / "helpers" / "homelab-update"
+        loader = SourceFileLoader("homelab_update_helper_dev", str(helper_path))
+        spec = importlib.util.spec_from_loader("homelab_update_helper_dev", loader)
+        helper = importlib.util.module_from_spec(spec)
+        loader.exec_module(helper)
+
+        tmp = Path(tempfile.mkdtemp(prefix="homelab_upd_dev_"))
+
+        def git(cwd, *args):
+            res = subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
+                                 cwd=str(cwd), capture_output=True, text=True, timeout=60)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            return res.stdout.strip()
+
+        def commit(work, exit_code, msg):
+            (work / "setup").mkdir(exist_ok=True)
+            (work / "setup" / "server.py").write_text(f"import sys\nsys.exit({exit_code})\n", encoding="utf-8")
+            (work / "notes.txt").write_text(msg, encoding="utf-8")
+            git(work, "add", "-A")
+            git(work, "commit", "-q", "-m", msg)
+            git(work, "push", "-q", "origin", "HEAD:develop")
+            return git(work, "rev-parse", "HEAD")
+
+        saved = (helper.CONFIG_JSON, helper._schedule_hub_restart, helper._github_repo, helper.shutil.which)
+        old_env = os.environ.get("HOMELAB_INSTALL_DIR")
+        try:
+            origin, work, install = tmp / "origin.git", tmp / "work", tmp / "install"
+            git(tmp, "init", "-q", "--bare", str(origin))
+            git(tmp, "init", "-q", str(work))
+            git(work, "remote", "add", "origin", str(origin))
+            base = commit(work, 0, "base")
+            git(tmp, "clone", "-q", "-b", "develop", str(origin), str(install))
+            good = commit(work, 0, "good")
+            bad = commit(work, 1, "setup breaks")
+
+            config_json = tmp / "config.json"
+            config_json.write_text("{}", encoding="utf-8")
+            restarts = []
+            helper.CONFIG_JSON = config_json
+            helper._schedule_hub_restart = lambda: restarts.append(1)
+            helper._github_repo = lambda _dir: "owner/repo"
+            real_which = saved[3]
+            helper.shutil.which = lambda name: None if name == "python3" else real_which(name)
+            os.environ["HOMELAB_INSTALL_DIR"] = str(install)
+            green = lambda repo, sha: [{"status": "completed", "conclusion": "success"}]  # noqa: E731
+            running = lambda repo, sha: [{"status": "in_progress", "conclusion": None}]  # noqa: E731
+
+            with self.assertRaisesRegex(helper.UpdateError, "full 40-character"):
+                helper.self_update_develop("abc123", check_runs=green)
+            with self.assertRaisesRegex(helper.UpdateError, "not all passed"):
+                helper.self_update_develop(good, check_runs=running)
+            with self.assertRaisesRegex(helper.UpdateError, "not on origin/develop"):
+                helper.self_update_develop("f" * 40, check_runs=green)
+
+            res = helper.self_update_develop(good, check_runs=green)
+            self.assertTrue(res["ok"] and res["changed"], res)
+            self.assertEqual(git(install, "rev-parse", "HEAD"), good)
+            self.assertEqual(git(install, "symbolic-ref", "--short", "HEAD"), "develop")
+            self.assertEqual(restarts, [1])
+
+            with self.assertRaisesRegex(helper.UpdateError, "older than the running"):
+                helper.self_update_develop(base, check_runs=green)
+
+            # Setup fails on the next commit: the develop branch goes back to the good commit
+            res = helper.self_update_develop(bad, check_runs=green)
+            self.assertFalse(res["ok"])
+            self.assertTrue(res["rolled_back"])
+            self.assertEqual(git(install, "rev-parse", "HEAD"), good)
+            self.assertEqual(git(install, "symbolic-ref", "--short", "HEAD"), "develop")
+
+            # On another branch the owner must confirm leaving it
+            git(install, "checkout", "-q", "-b", "local-test")
+            fixed = commit(work, 0, "fixed")
+            with self.assertRaisesRegex(helper.UpdateError, "on branch 'local-test'"):
+                helper.self_update_develop(fixed, check_runs=green)
+            res = helper.self_update_develop(fixed, allow_switch=True, check_runs=green)
+            self.assertTrue(res["ok"], res)
+            self.assertEqual(git(install, "rev-parse", "HEAD"), fixed)
+        finally:
+            helper.CONFIG_JSON, helper._schedule_hub_restart, helper._github_repo, helper.shutil.which = saved
+            if old_env is None:
+                os.environ.pop("HOMELAB_INSTALL_DIR", None)
+            else:
+                os.environ["HOMELAB_INSTALL_DIR"] = old_env
             shutil.rmtree(tmp, ignore_errors=True)
 
 

@@ -11,7 +11,11 @@ pin and config snapshot automatically if the updated container fails health.
 Subcommands (output is single-line JSON):
     homelab-update status
     homelab-update app CONTAINER TAG [--allow-major]
-    homelab-update self-update [--tag vX.Y.Z]
+    homelab-update self-update [--tag vX.Y.Z] [--allow-branch-switch]
+    homelab-update self-update --channel develop --commit SHA [--allow-branch-switch]
+
+The develop channel only moves to a commit that is on origin/develop and whose
+GitHub Actions checks all passed; the helper checks both itself, as root.
 """
 
 from __future__ import annotations
@@ -25,6 +29,8 @@ import subprocess
 import sys
 import tarfile
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -41,6 +47,10 @@ RETAIN_BACKUPS = 3
 CONTAINER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 TAG_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.+-]{0,127}$")
 SEMVER_TAG_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")
+SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+GITHUB_REMOTE_RE = re.compile(r"github\.com[:/]([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?$")
+GITHUB_API = os.environ.get("HOMELAB_GITHUB_API", "https://api.github.com")
+PASSED_CONCLUSIONS = {"success", "skipped", "neutral"}
 DISALLOWED_TAGS = {"latest", "release", "main", "develop", "master", "edge", "nightly"}
 SAFE_BACKUP_DESTINATIONS = ("/config", "/app/config")
 MANUAL_MAJOR_IMAGES = ("postgres", "immich", "gallery-server", "gallery-machine-learning", "sonarr")
@@ -360,16 +370,51 @@ def _git_cmd(install_dir: Path, *args: str) -> List[str]:
     return [GIT_BIN, "-c", f"safe.directory={install_dir}", "-C", str(install_dir), *args]
 
 
+def _git_out(install_dir: Path, *args: str) -> Optional[str]:
+    res = _run(_git_cmd(install_dir, *args), timeout=15)
+    return (res.stdout or "").strip() if res.returncode == 0 else None
+
+
+def _github_repo(install_dir: Path) -> Optional[str]:
+    """owner/name of the origin remote when it is on GitHub."""
+    m = GITHUB_REMOTE_RE.search(_git_out(install_dir, "remote", "get-url", "origin") or "")
+    return m.group(1) if m else None
+
+
 def _git_status(install_dir: Path) -> Dict:
     if not (install_dir / ".git").exists():
-        return {"git_repo": False, "git_clean": False, "git_ref": None}
-    ref = _run(_git_cmd(install_dir, "describe", "--tags", "--always"), timeout=15)
+        return {"git_repo": False, "git_clean": False, "git_ref": None, "branch": None, "head": None, "repo": None}
     dirty = _run(_git_cmd(install_dir, "status", "--porcelain"), timeout=15)
     return {
         "git_repo": True,
-        "git_ref": (ref.stdout or "").strip() if ref.returncode == 0 else None,
+        "git_ref": _git_out(install_dir, "describe", "--tags", "--always"),
         "git_clean": dirty.returncode == 0 and not (dirty.stdout or "").strip(),
+        "branch": _git_out(install_dir, "symbolic-ref", "-q", "--short", "HEAD") or None,
+        "head": _git_out(install_dir, "rev-parse", "HEAD"),
+        "repo": _github_repo(install_dir),
     }
+
+
+def checks_passed(runs: List[Dict]) -> bool:
+    """True when there is at least one check run and every one finished without failing."""
+    return bool(runs) and all(r.get("status") == "completed" and r.get("conclusion") in PASSED_CONCLUSIONS for r in runs)
+
+
+def _github_check_runs(repo: str, sha: str) -> List[Dict]:
+    headers = {"User-Agent": "homelab-update", "Accept": "application/vnd.github+json"}
+    token = os.environ.get("GITHUB_TOKEN", "").strip()
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    url = f"{GITHUB_API}/repos/{repo}/commits/{sha}/check-runs?per_page=100"
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=20) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        raise UpdateError(f"GitHub refused the checks lookup (HTTP {exc.code}); try again later.") from exc
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        raise UpdateError(f"Could not read the commit's checks from GitHub: {str(exc)[:160]}") from exc
+    runs = data.get("check_runs") if isinstance(data, dict) else None
+    return runs if isinstance(runs, list) else []
 
 
 def blueprint_status() -> Dict:
@@ -383,8 +428,7 @@ def blueprint_status() -> Dict:
     }
 
 
-def self_update(target_tag: Optional[str] = None) -> Dict:
-    install_dir = _resolve_install_dir()
+def _ready_checkout(install_dir: Path) -> Dict:
     status = _git_status(install_dir)
     if not status["git_repo"]:
         raise UpdateError(f"Blueprint directory '{install_dir}' is not a Git repository.")
@@ -392,11 +436,49 @@ def self_update(target_tag: Optional[str] = None) -> Dict:
         raise UpdateError(f"'{install_dir}' has local changes; commit or stash them before self-updating.")
     if not CONFIG_JSON.is_file():
         raise UpdateError(f"Missing installer configuration at '{CONFIG_JSON}'; cannot re-apply setup.")
-
-    prev_head_res = _run(_git_cmd(install_dir, "rev-parse", "HEAD"), timeout=15)
-    if prev_head_res.returncode != 0:
+    if not status["head"]:
         raise UpdateError("Could not read current HEAD commit.")
-    prev_head = prev_head_res.stdout.strip()
+    return status
+
+
+def _branch_guard(branch: Optional[str], keep: Optional[str], allow_switch: bool) -> None:
+    """Leaving a named branch needs the owner's say-so (the hub asks first)."""
+    if branch and branch != keep and not allow_switch:
+        raise UpdateError(f"The checkout is on branch '{branch}'. Updating moves it off that branch; confirm the switch to continue.")
+
+
+def _reapply(install_dir: Path, prev_head: str, prev_branch: Optional[str], result: Dict) -> Dict:
+    """Installs requirements, re-applies setup and restarts the hub; puts the old checkout back on failure."""
+
+    def rollback_self(reason: str) -> Dict:
+        if prev_branch:
+            _run(_git_cmd(install_dir, "checkout", "-f", prev_branch), timeout=30)
+            _run(_git_cmd(install_dir, "reset", "--hard", prev_head), timeout=30)
+        else:
+            _run(_git_cmd(install_dir, "checkout", "-f", "--detach", prev_head), timeout=30)
+        return {**result, "ok": False, "rolled_back": True, "previous_head": prev_head[:12], "error": reason}
+
+    venv_pip = install_dir / "apps" / "control-hub" / "venv" / "bin" / "pip"
+    req_file = install_dir / "apps" / "control-hub" / "requirements.txt"
+    if venv_pip.is_file() and req_file.is_file():
+        pip_res = _run([str(venv_pip), "install", "-q", "-r", str(req_file)], cwd=install_dir, timeout=300)
+        if pip_res.returncode != 0:
+            return rollback_self(f"pip install failed: {(pip_res.stderr or pip_res.stdout).strip()[:200]}")
+
+    py_bin = shutil.which("python3") or sys.executable
+    installer = install_dir / "setup" / "server.py"
+    apply_res = _run([py_bin, str(installer), "--headless", "--config", str(CONFIG_JSON)], cwd=install_dir, timeout=1800)
+    if apply_res.returncode != 0:
+        return rollback_self(f"Installer re-apply failed: {(apply_res.stderr or apply_res.stdout).strip()[-240:]}")
+
+    _schedule_hub_restart()
+    return {**result, "ok": True, "changed": True, "previous_head": prev_head[:12], "restart_scheduled": True}
+
+
+def self_update(target_tag: Optional[str] = None, allow_switch: bool = False) -> Dict:
+    install_dir = _resolve_install_dir()
+    status = _ready_checkout(install_dir)
+    prev_head, prev_branch = status["head"], status["branch"]
 
     fetch = _run(_git_cmd(install_dir, "fetch", "--tags", "--force", "origin"), timeout=120)
     if fetch.returncode != 0:
@@ -420,36 +502,51 @@ def self_update(target_tag: Optional[str] = None) -> Dict:
         raise UpdateError(f"Release tag '{chosen_tag}' does not exist on origin.")
     if target_sha_res.stdout.strip() == prev_head:
         return {"ok": True, "changed": False, "tag": chosen_tag, "message": f"Already running release {chosen_tag}."}
+    _branch_guard(prev_branch, None, allow_switch)
 
     checkout = _run(_git_cmd(install_dir, "checkout", "--detach", f"refs/tags/{chosen_tag}"), timeout=30)
     if checkout.returncode != 0:
         raise UpdateError(f"Could not switch to release {chosen_tag}: {(checkout.stderr or checkout.stdout).strip()[:200]}")
+    return _reapply(install_dir, prev_head, prev_branch, {"channel": "stable", "tag": chosen_tag})
 
-    def rollback_self(reason: str) -> Dict:
-        _run(_git_cmd(install_dir, "checkout", prev_head), timeout=30)
-        return {"ok": False, "tag": chosen_tag, "rolled_back": True, "previous_head": prev_head[:12], "error": reason}
 
-    venv_pip = install_dir / "apps" / "control-hub" / "venv" / "bin" / "pip"
-    req_file = install_dir / "apps" / "control-hub" / "requirements.txt"
-    if venv_pip.is_file() and req_file.is_file():
-        pip_res = _run([str(venv_pip), "install", "-q", "-r", str(req_file)], cwd=install_dir, timeout=300)
-        if pip_res.returncode != 0:
-            return rollback_self(f"pip install failed: {(pip_res.stderr or pip_res.stdout).strip()[:200]}")
+def self_update_develop(commit: str, allow_switch: bool = False, check_runs=None) -> Dict:
+    """Moves the checkout to a develop commit whose GitHub Actions checks all passed."""
+    commit = (commit or "").strip().lower()
+    if not SHA_RE.match(commit):
+        raise UpdateError("The develop commit must be a full 40-character SHA.")
+    install_dir = _resolve_install_dir()
+    status = _ready_checkout(install_dir)
+    prev_head, prev_branch, repo = status["head"], status["branch"], status["repo"]
+    if not repo:
+        raise UpdateError("The develop channel needs a GitHub origin remote to check the commit's CI.")
+    short = commit[:7]
+    result = {"channel": "develop", "commit": commit, "short": short}
+    if commit == prev_head:
+        return {**result, "ok": True, "changed": False, "message": f"Already running develop {short}."}
 
-    py_bin = shutil.which("python3") or sys.executable
-    installer = install_dir / "setup" / "server.py"
-    apply_res = _run([py_bin, str(installer), "--headless", "--config", str(CONFIG_JSON)], cwd=install_dir, timeout=1800)
-    if apply_res.returncode != 0:
-        return rollback_self(f"Installer re-apply failed: {(apply_res.stderr or apply_res.stdout).strip()[-240:]}")
+    fetch = _run(_git_cmd(install_dir, "fetch", "origin", "+refs/heads/develop:refs/remotes/origin/develop"), timeout=120)
+    if fetch.returncode != 0:
+        raise UpdateError(f"git fetch failed: {(fetch.stderr or fetch.stdout).strip()[:240]}")
+    on_develop = _run(_git_cmd(install_dir, "merge-base", "--is-ancestor", commit, "refs/remotes/origin/develop"), timeout=15)
+    if on_develop.returncode != 0:
+        raise UpdateError(f"Commit {short} is not on origin/develop.")
+    older = _run(_git_cmd(install_dir, "merge-base", "--is-ancestor", commit, prev_head), timeout=15)
+    if older.returncode == 0:
+        raise UpdateError(f"Commit {short} is older than the running checkout; the develop channel only moves forward.")
+    if not checks_passed((check_runs or _github_check_runs)(repo, commit)):
+        raise UpdateError(f"GitHub Actions checks on {short} have not all passed; not updating.")
+    _branch_guard(prev_branch, "develop", allow_switch)
 
-    _schedule_hub_restart()
-    return {
-        "ok": True,
-        "changed": True,
-        "tag": chosen_tag,
-        "previous_head": prev_head[:12],
-        "restart_scheduled": True,
-    }
+    if prev_branch == "develop":
+        move = _run(_git_cmd(install_dir, "merge", "--ff-only", commit), timeout=60)
+        if move.returncode != 0:
+            raise UpdateError(f"The local develop branch cannot fast-forward to {short} (does it have local commits?).")
+    else:
+        move = _run(_git_cmd(install_dir, "checkout", "--detach", commit), timeout=30)
+        if move.returncode != 0:
+            raise UpdateError(f"Could not switch to {short}: {(move.stderr or move.stdout).strip()[:200]}")
+    return _reapply(install_dir, prev_head, prev_branch, result)
 
 
 def main(argv: List[str]) -> int:
@@ -464,6 +561,9 @@ def main(argv: List[str]) -> int:
 
     p_self = sub.add_parser("self-update")
     p_self.add_argument("--tag", default=None)
+    p_self.add_argument("--channel", choices=("stable", "develop"), default="stable")
+    p_self.add_argument("--commit", default=None)
+    p_self.add_argument("--allow-branch-switch", action="store_true")
 
     try:
         args = parser.parse_args(argv[1:])
@@ -475,8 +575,12 @@ def main(argv: List[str]) -> int:
             out = blueprint_status()
         elif args.cmd == "app":
             out = update_app(args.container, args.tag, allow_major=bool(args.allow_major))
+        elif args.channel == "develop":
+            if args.tag:
+                raise UpdateError("--tag is for the stable channel; give --commit for develop.")
+            out = self_update_develop(args.commit or "", allow_switch=bool(args.allow_branch_switch))
         else:
-            out = self_update(target_tag=args.tag)
+            out = self_update(target_tag=args.tag, allow_switch=bool(args.allow_branch_switch))
     except UpdateError as exc:
         out = {"ok": False, "error": str(exc)}
     except (OSError, subprocess.TimeoutExpired) as exc:

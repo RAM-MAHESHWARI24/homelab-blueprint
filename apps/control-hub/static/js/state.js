@@ -6,6 +6,13 @@ export const state = {
   // Active workspace view: "overview" | "apps" | "backups" | "tvs" | "system"
   activeView: "overview",
 
+  // Unified media queue (Radarr/Sonarr + Download Doctor), keyed by upper-case torrent hash
+  mediaQueueByHash: new Map(),
+  mediaQueueVersion: 0,
+
+  // Release profiles card (/api/media/profiles): pack names, choices, drift
+  releaseProfiles: null,
+
   // Theme preference: "dark" | "light" | "system"
   themePreference: "dark",
 
@@ -58,6 +65,9 @@ export const state = {
   torrentsStatus: "unknown",
   activeJellyfinStreams: 0,
   activeSmbClients: 0,
+  idleSmbClients: 0,
+  // Videos open on the Samba share (/api/network/speed storage_ops.smb_now_playing)
+  smbNowPlaying: [],
   storageTotalIoMbs: 0.0,
 
   // Vitals snapshot for Overview KPIs
@@ -86,6 +96,7 @@ export const state = {
 
   // Alerts snapshot
   alertsSnapshot: null,
+  mediaActivity: null,
 
   // Netplan pending confirmation snapshot
   netplanPending: null,

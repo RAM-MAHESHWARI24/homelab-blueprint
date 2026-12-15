@@ -48,8 +48,15 @@ No file editing or SSH is needed.
 | CPU temperature high | Warning | 80 °C for 2 minutes | From the kernel's thermal zone. Not every machine reports one. |
 | TV app update failed | Warning | on | New `[ERROR]` lines in the TV auto-updater log. Sent once per batch of errors; there is no "resolved" message. |
 | Too many failed dashboard sign-ins | Warning | on | An address hit the sign-in lockout (10 wrong passwords in 5 minutes). |
+| Download needs attention | Warning | on | The [Download Doctor](DOWNLOAD_DOCTOR.md) replaced one title 3 times in 7 days without finding a healthy release and stopped for it. Try an interactive search or another indexer. |
+| Download Doctor paused | Warning | on | Its circuit breaker tripped: most downloads turned bad at once, which usually means the network or VPN is down. Clears on the next normal run. |
+| Release profiles drifted | Warning | on | The 30-minute [profile pack check](MEDIA_RELEASE_PROFILES.md#drift-checks-in-the-control-hub) has found differences for more than an hour: settings Re-apply fixes, or a manual step. Usually another sync tool or a hand edit. |
+| Indexer degraded | Warning | under 30% | Fewer than 30% of an indexer's last 20 finished grabs imported (dead, fake or stuck releases; downloads still in the queue are not counted, and at least 5 are needed), or Prowlarr has paused the indexer after errors. |
+| Wrong language on a new import | Info | on | A new import has neither the title's original language nor your second audio language. Imports whose language is unknown are skipped. One message per download. |
+| New import may not play on the TVs | Info | on | A new import is AV1 or Dolby Vision without an HDR fallback. One message per download. |
+| Media disk projected full | Warning | within 30 days | The media folder's growth over the last days (at least 3 days of history) fills it within the set number of days. |
 
-Every rule can be switched off, and the numbers (percent, minutes, °C) can be changed
+Every rule can be switched off, and the numbers (percent, minutes, °C, days) can be changed
 in the Alerts dialog. Press **Save** afterwards.
 
 ## Choosing a channel
@@ -144,7 +151,7 @@ services:
 and `./etc/server.yml`:
 
 ```yaml
-base-url: "http://192.168.1.31:2586"          # how phones reach it (LAN IP or Tailscale name)
+base-url: "http://<server-lan-ip>:2586"          # how phones reach it (LAN IP or Tailscale name)
 cache-file: "/var/cache/ntfy/cache.db"
 auth-file: "/var/lib/ntfy/user.db"
 auth-default-access: "deny-all"               # nothing is readable or writable without a login
@@ -168,13 +175,13 @@ docker exec -it ntfy ntfy token add hub             # prints tk_...
 ```
 
 **3. Point the Control Hub at it.** In the ntfy section: **Server**
-`http://192.168.1.31:2586`, **Topic** `homelab-alerts`, **Access token** the `tk_...`
+`http://<server-lan-ip>:2586`, **Topic** `homelab-alerts`, **Access token** the `tk_...`
 value. Tick **Send alerts here**, **Save**, **Send test**. Use the host address and
 published port: the Control Hub runs on the host, not in the ntfy container's Docker
 network, so `http://ntfy` does not resolve.
 
 **4. Subscribe on the phone.** In the ntfy app, add your server
-(`http://192.168.1.31:2586`) with the user `phone` and its password, then subscribe to
+(`http://<server-lan-ip>:2586`) with the user `phone` and its password, then subscribe to
 `homelab-alerts`.
 
 Things to know:
@@ -279,11 +286,36 @@ these hours. Warnings and "resolved" messages wait and arrive as one message,
 **Daily summary** (default off): at the time you choose, one message lists every alert
 that is still open, or says "Nothing needs attention".
 
+## Family notifications
+
+A separate, optional message for the household when something new is ready to watch:
+
+> **Ready to watch on the TV**
+> Dune: Part Two (2024) · Hindi + English
+
+Set it up in **Alerts → Family notifications**:
+
+1. Give it **its own ntfy topic** (press **New topic**), or a **Telegram chat id** (for
+   example a family group with your bot in it), or both. The ntfy server and token, and the
+   Telegram bot token, are the ones set under **Channels**, so set those up first. The
+   admin channel itself can stay off.
+2. Untick **Include new episodes** if only films should be announced.
+3. Press **Send test**, then **Save**.
+
+What is announced: a film or episode imported for the first time. Upgrades and compact
+replacements are not announced. A season pack is one message ("Succession S02 (10
+episodes)"), sent once it has finished importing. During quiet hours the messages wait and
+go out as one when quiet hours end. When notifications are first switched on, nothing that
+was imported before is replayed.
+
+The family topic must differ from the alerts topic, and follows the same rule: at least 12
+letters, digits, `-` or `_`, because anyone who knows it can read it.
+
 ## Where settings are stored
 
 | File | Contents | Permissions |
 | --- | --- | --- |
-| `/var/lib/homelab/control-hub/alerts.json` | Channels, rules, quiet hours. Holds the bot token, webhook URL, ntfy token and SMTP password. | `0600`, owned by the `homelab` service account |
+| `/var/lib/homelab/control-hub/alerts.json` | Channels, rules, quiet hours, family notifications. Holds the bot token, webhook URL, ntfy token and SMTP password. | `0600`, owned by the `homelab` service account |
 | `/var/lib/homelab/control-hub/alerts_state.json` | Open alerts, the overnight queue, recent history, last delivery result per channel | `0600` |
 
 Both paths can be changed with `ALERTS_CONFIG_FILE` and `ALERTS_STATE_FILE` in
@@ -315,6 +347,10 @@ curl -s -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/j
 # Send a test to one channel
 curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{"channel":"ntfy"}' $HUB/api/alerts/test
+
+# Send a test family notification
+curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"family":{"ntfy_topic":"family-k3x9q2m7v1p8"}}' $HUB/api/alerts/family/test
 
 # Check every rule now instead of waiting for the next minute
 curl -s -X POST -H "Authorization: Bearer $TOKEN" $HUB/api/alerts/check

@@ -75,6 +75,7 @@ FAMILY_ALLOWED_GET_PATHS = {
     "/api/storage/operations",
     "/api/services/status",
     "/api/media/overview",
+    "/api/media/activity",
     "/api/sleep/status",
 }
 

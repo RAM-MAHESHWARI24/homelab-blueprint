@@ -16,7 +16,7 @@ We adopt **ACPI S3 Suspend-to-RAM orchestrated by a multi-guard daemon script (`
 3. **Multi-Condition Sleep Guard:**
    * **UI Skip Override:** If `/run/server-suspend.skip` exists (toggled from Control Hub UI), sleep is aborted for tonight.
    * **Active Torrent Guard:** Checks qBittorrent download bandwidth; if active downloads exceed minimum threshold, sleep is deferred.
-   * **Active SMB Guard:** Inspects `smbstatus` to confirm no remote machines are actively streaming or writing files.
+   * **Active SMB Guard:** Inspects `smbstatus --json` for regular files open on the shares (a TV streaming, a PC writing). A connected share with nothing open, such as a mapped drive letter, is not activity (amended 2026-12-02, defect D5 of the media pipeline plan). Samba before 4.17 falls back to open video files in `smbstatus -L`.
 4. **Post-Wake Self-Healing:** Resumes in < 2 seconds, re-verifies network connectivity, and restarts Docker services if necessary.
 
 ## Alternatives Considered

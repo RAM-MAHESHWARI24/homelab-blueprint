@@ -71,23 +71,9 @@ for _d in (CACHE_DIR, INCOMING_DIR, INSTALLED_DIR):
 # Upstream check cooldown (24 hours in seconds)
 UPSTREAM_CHECK_INTERVAL_SEC = 24 * 3600
 
-# Target TV Profiles (Identified by permanent hardware model properties)
-TARGET_PROFILES = [
-    {
-        "id": "living_room_tv",
-        "name": "Living Room TV",
-        "match_models": ["mibox4", "oneday"],
-        "default_ip": "192.168.1.150",
-        "port": 5555,
-    },
-    {
-        "id": "bedroom_tv",
-        "name": "Bedroom TV",
-        "match_models": ["mitv-axfr0", "rango", "mitv"],
-        "default_ip": "192.168.1.151",
-        "port": 5555,
-    },
-]
+# Target TV profiles. None are built in: TVs come from the Control Hub's Add-a-TV wizard
+# (STATE_DIR/tv_profiles.json) or from target_profiles in config.json.
+TARGET_PROFILES: list = []
 
 # Sideloaded Apps Managed by the System
 MANAGED_APPS = [
@@ -131,7 +117,11 @@ def _detect_default_subnet_prefix() -> str:
 
 
 DHCP_SUBNET_PREFIX = _detect_default_subnet_prefix()
-DHCP_SCAN_RANGE = (32, 100)
+# Hosts swept when a TV is no longer at its last address. The whole /24 by default: a
+# router hands out addresses anywhere in it, and an open-port check of 254 hosts takes seconds.
+DHCP_SCAN_RANGE = (1, 254)
+# How often a scheduled run looks for TVs that left their last address (seconds).
+REDISCOVERY_INTERVAL_SEC = 3600
 
 # Optional user configuration override via config.json
 if CONFIG_FILE.exists():
@@ -207,11 +197,14 @@ def mark_incompatible(apk_name: str, reason: str = ""):
             pass
 
 def load_state() -> dict:
+    # The live profile list (tv_profiles.json when present), so a TV removed on the
+    # dashboard does not come back from config.json's defaults.
+    profiles = get_target_profiles()
     default_state = {
         "last_upstream_check": 0,
         "upstream_apps": {},
         "devices": {
-            p["id"]: {"name": p["name"], "installed": {}} for p in TARGET_PROFILES
+            p["id"]: {"name": p["name"], "installed": {}} for p in profiles
         }
     }
     if STATE_FILE.exists():
@@ -221,7 +214,7 @@ def load_state() -> dict:
                 # Ensure all devices and fields exist
                 if "devices" not in data:
                     data["devices"] = default_state["devices"]
-                for p in TARGET_PROFILES:
+                for p in profiles:
                     if p["id"] not in data["devices"]:
                         data["devices"][p["id"]] = {"name": p["name"], "installed": {}}
                 if "upstream_apps" not in data:
@@ -248,7 +241,7 @@ def load_cached_ips() -> dict:
                 return json.load(f)
         except Exception:
             pass
-    return {p["id"]: p["default_ip"] for p in TARGET_PROFILES}
+    return {p["id"]: p["default_ip"] for p in get_target_profiles()}
 
 def save_cached_ips(cache: dict):
     try:
@@ -425,13 +418,15 @@ def scan_lan_adb_devices(port: int = 5555) -> list:
         if known_ip:
             known_by_ip[known_ip] = p
 
-    candidates = [f"{DHCP_SUBNET_PREFIX}.{i}" for i in range(DHCP_SCAN_RANGE[0], DHCP_SCAN_RANGE[1] + 1)]
+    # The wizard's scan always covers the whole /24: a new TV can be anywhere in it, and
+    # dhcp_scan_range only narrows the scheduled search for known TVs.
+    candidates = [f"{DHCP_SUBNET_PREFIX}.{i}" for i in range(1, 255)]
     for known_ip in known_by_ip:
         if known_ip not in candidates:
             candidates.insert(0, known_ip)
 
     with ThreadPoolExecutor(max_workers=32) as executor:
-        hits = list(executor.map(lambda ip: is_port_open(ip, port, timeout=0.35), candidates))
+        hits = list(executor.map(lambda ip: is_port_open(ip, port, timeout=0.6), candidates))
 
     results = []
     for ip, is_open in zip(candidates, hits, strict=False):
@@ -568,6 +563,12 @@ def add_tv_profile(name: str, ip: str, port: int = 5555, apps=None, probe: dict 
     profiles.append(profile)
     save_target_profiles(profiles)
 
+    # The name typed in the wizard is the user's name for this TV: store it as the
+    # nickname, which the dashboard shows ahead of the detected model.
+    names = load_nicknames()
+    names[pid] = clean_name
+    _write_json_atomic(NICKNAMES_FILE, names)
+
     cached_ips = load_cached_ips()
     cached_ips[pid] = clean_ip
     save_cached_ips(cached_ips)
@@ -607,11 +608,11 @@ def update_tv_profile(profile_id: str, name: str = None, ip: str = None, port=No
         if any(not ch.isprintable() for ch in clean_name):
             raise ValueError("TV name cannot contain control characters.")
         prof["name"] = clean_name
-        # Clear stale nickname override so the explicit rename shows cleanly
+        # The nickname is what the dashboard shows ahead of the detected model, so an
+        # explicit rename becomes the nickname too.
         names = load_nicknames()
-        if profile_id in names:
-            names.pop(profile_id, None)
-            _write_json_atomic(NICKNAMES_FILE, names)
+        names[profile_id] = clean_name
+        _write_json_atomic(NICKNAMES_FILE, names)
 
     if ip is not None:
         clean_ip = _valid_ipv4(ip)
@@ -650,6 +651,14 @@ def remove_tv_profile(profile_id: str) -> None:
     if profile_id in names:
         names.pop(profile_id, None)
         _write_json_atomic(NICKNAMES_FILE, names)
+    dev_info = _read_json(DEVICE_INFO_FILE, {})
+    if profile_id in dev_info:
+        dev_info.pop(profile_id, None)
+        _write_json_atomic(DEVICE_INFO_FILE, dev_info)
+    state = load_state()
+    if profile_id in state.get("devices", {}):
+        state["devices"].pop(profile_id, None)
+        save_state(state)
 
 
 def test_tv_connection(profile_id: str) -> dict:
@@ -1254,6 +1263,37 @@ def process_manual_incoming(online_tvs: list):
             except Exception as e:
                 log.warning(f"Failed to archive {apk_path.name}: {e}")
 
+def rediscover_moved_tvs(state: dict, now: float = None) -> list:
+    """Finds TVs that no longer answer at their last address, at most once per interval.
+
+    Only TVs with pending updates are searched for before installing, so a TV that was up to
+    date when its DHCP address changed stayed "offline" on the dashboard for good. This looks
+    for every active TV that does not answer at its cached address and records the new one.
+    Returns the ids of TVs found at a new address."""
+    now = time.time() if now is None else now
+    if now - float(state.get("last_rediscovery", 0) or 0) < REDISCOVERY_INTERVAL_SEC:
+        return []
+    cached_ips = load_cached_ips()
+    missing = []
+    for p in get_target_profiles():
+        if p.get("paused"):
+            continue
+        ip = cached_ips.get(p["id"], p.get("default_ip"))
+        if not ip or not is_port_open(ip, p.get("port", 5555), timeout=0.5):
+            missing.append(p["id"])
+    state["last_rediscovery"] = now
+    save_state(state)
+    if not missing:
+        return []
+    before = dict(cached_ips)
+    found = discover_online_tvs(target_profile_ids=missing)
+    moved = [d["id"] for d in found if before.get(d["id"]) != d["ip"]]
+    for d in found:
+        if d["id"] in moved:
+            log.info(f"{d['name']} moved from {before.get(d['id'])} to {d['ip']}")
+    return moved
+
+
 def run_opportunistic_deployment(
     state: dict,
     force_upstream: bool = False,
@@ -1265,6 +1305,13 @@ def run_opportunistic_deployment(
     """Main execution loop for both cron (15-min) and manual runs with force control."""
     # Step 1: Upstream Sync (Daily or on demand)
     sync_upstream_if_needed(state, force=force_upstream)
+
+    # Step 1b: re-find TVs whose DHCP address changed, even when nothing is pending
+    if target_device_id is None:
+        try:
+            rediscover_moved_tvs(state)
+        except Exception as e:
+            log.warning(f"Looking for moved TVs failed: {e}")
 
     # Step 2: Evaluate pending work across target TVs
     pending_devices = evaluate_pending_work(
@@ -1626,7 +1673,7 @@ def print_status(state: dict):
 
     print("\n--- TARGET TV INVENTORY ---")
     devices = state.get("devices", {})
-    for p in TARGET_PROFILES:
+    for p in get_target_profiles():
         pid = p["id"]
         dev_data = devices.get(pid, {})
         installed = dev_data.get("installed", {})

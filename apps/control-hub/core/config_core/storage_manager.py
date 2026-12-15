@@ -56,9 +56,9 @@ def get_disk_partitions(proc_mounts: Path = Path("/proc/mounts")) -> List[Dict[s
             if st.st_dev in seen_devs:
                 continue
             usage = shutil.disk_usage(path_str)
-            total_gb = round(usage.total / (1024 ** 3), 1)
-            free_gb = round(usage.free / (1024 ** 3), 1)
-            used_gb = round(usage.used / (1024 ** 3), 1)
+            total_gb = round(usage.total / 1e9, 1)
+            free_gb = round(usage.free / 1e9, 1)
+            used_gb = round(usage.used / 1e9, 1)
             percent = round((usage.used / usage.total) * 100, 1) if usage.total > 0 else 0
 
             seen_mounts.add(path_str)

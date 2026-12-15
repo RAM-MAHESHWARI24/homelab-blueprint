@@ -118,6 +118,7 @@ SAMPLE_SERVICES = [
 ]
 
 ALL_VIEWS = ("overview", "apps", "backups", "tvs", "system")
+DOCTOR_HASH = "AB" * 20
 
 
 @unittest.skipUnless(
@@ -278,9 +279,11 @@ class TestControlHubUiAccessibility(unittest.TestCase):
         cls.app.view_functions["backup_sync.list_backup_remotes"] = mock_remotes
         cls.app.view_functions["backup_sync.test_backup_remote"] = mock_remote_test
 
+        cls.updates_channel = "stable"
+
         def mock_updates_status():
             from flask import jsonify
-            return jsonify({
+            data = {
                 "checked_at": 1700000000,
                 "checked_at_str": "2026-11-24 12:00 UTC",
                 "pending": 1,
@@ -306,7 +309,21 @@ class TestControlHubUiAccessibility(unittest.TestCase):
                         "command": "cd /srv/stacks/media && sudo docker compose up -d jellyfin",
                     },
                 ],
-            })
+                "channel": {"channel": "stable", "branch": None, "head": "7d24811", "clean": True, "develop": None},
+            }
+            if cls.updates_channel == "develop":
+                green = {"sha": "a1b2c3d" + "0" * 33, "short": "a1b2c3d", "message": "feat: choose a better copy (#119)",
+                         "date": "2026-12-09 17:40", "url": "https://example.invalid/c/a1b2c3d"}
+                data["channel"] = {"channel": "develop", "branch": "develop", "head": "9f8e7d6", "clean": True,
+                                   "develop": {"green": green, "newer": [{"sha": "f" * 40, "short": "fffffff", "state": "running"}]}}
+                data["self_update"] = {"available": True, "current": "9f8e7d6", "latest": "a1b2c3d", "latest_sha": green["sha"],
+                                       "update_ready": True, "channel": "develop", "branch": "develop"}
+                data["rows"][0] = {"container": "control-hub", "image_name": "Homelab Blueprint (develop channel)",
+                                   "current": "9f8e7d6", "latest": "a1b2c3d", "latest_sha": green["sha"],
+                                   "release_url": green["url"], "kind": "update", "kind_text": "Develop commit with passing checks",
+                                   "reason": None, "command": None, "channel": "develop",
+                                   "patch_safe": False, "one_click_allowed": False}
+            return jsonify(data)
 
         cls.app.view_functions["updates.api_get_updates"] = mock_updates_status
 
@@ -322,11 +339,242 @@ class TestControlHubUiAccessibility(unittest.TestCase):
             return jsonify({
                 "requests": {"configured": True, "reachable": True, "items": [{"id": 7, "type": "movie", "title": "Dune", "requested_by": "Alex", "waiting_reason": "Pending approval"}]},
                 "calendar": {"configured": True, "reachable": True, "items": [{"kind": "movie", "title": "Arrival", "date": "2026-11-27", "has_file": False}]},
-                "library": {"jellyfin": {"configured": True, "reachable": True, "recent": [{"name": "Andor", "type": "Series", "year": 2025}]}, "wanted_configured": True, "wanted": [{"kind": "movie", "title": "Inception"}]},
+                "library": {"jellyfin": {"configured": True, "reachable": True, "recent": [{"name": "Andor", "type": "Series", "year": 2025}]}, "wanted_configured": True, "wanted": [{"kind": "movie", "title": "Inception", "title_kind": "movie", "title_id": 31, "profile_id": 9, "profile": "1080p Compact"}]},
             })
 
         cls.app.view_functions["indexers.indexers_health"] = mock_indexers_health
         cls.app.view_functions["media_hub.media_overview"] = mock_media_overview
+
+        def mock_doctor():
+            from flask import jsonify
+            return jsonify({"configured": True, "overrides": {"protect": [], "extend": {}}, "status": {
+                "mode": "watch-only", "watch_only_until": "2026-12-05T18:57:49+00:00", "managed": 2, "actions_24h": 0,
+                "would_24h": 1, "updated": "2026-11-29T07:00:02+00:00", "grace": None, "needs_attention": [],
+                "alerts": [], "errors": [],
+                "problems": [{"hash": DOCTOR_HASH, "title": "Goldfinger", "app": "radarr", "reason": "dead",
+                              "hours_bad": 8.7, "patience_hours": 12.0, "progress": 0.04}],
+                "recent": [{"title": "Spectre (2015)", "app": "radarr", "reason": "dead", "action": "replace",
+                            "outcome": "imported", "imported_after_hours": 1.2, "ts": "2026-11-29T01:00:00+00:00",
+                            "would": False}],
+                "sweep": {"mode": "watch-only", "candidates": 92, "searched": ["Supergirl (2026)", "Jaws (1975)"]},
+                "compact": {"state": "Succession S01: would replace (pack, 17.5 GB)", "saved_gb": 3.6},
+                "space": {"torrent_orphans": {"gb": 1.2}, "recycle_bin_gb": 4.7, "nova_resume_files": {"orphans": 2}},
+            }})
+
+        def mock_media_queue():
+            from flask import jsonify
+            return jsonify({"configured": True, "errors": [], "doctor_configured": True, "doctor_mode": "watch-only",
+                            "recent": [], "items": [{
+                                "download_id": DOCTOR_HASH, "app": "radarr", "title": "Goldfinger (1964)",
+                                "profile": "1080p Compact", "quality": "Bluray-1080p", "score": 5010,
+                                "languages": ["HI", "EN"], "indexer": "1337x", "seeds": 0, "peers": 3,
+                                "availability": 0.41, "doctor_note": "would replace in 3 h 18 m", "protected": False,
+                                "app_port": 7878, "app_path": "/movie/goldfinger-1964", "app_message": None,
+                                "title_kind": "movie", "title_id": 12}]})
+
+        cls.app.view_functions["download_doctor.get_doctor"] = mock_doctor
+        cls.app.view_functions["download_doctor.get_media_queue"] = mock_media_queue
+
+        def mock_profiles():
+            from flask import jsonify
+            return jsonify({"configured": True, "running": None, "stale": False, "can_run": True, "can_edit": True,
+                            "profiles": {"compact": "1080p Compact", "family": "1080p Family"}, "status": {
+                "schema": 1, "pack_version": 1, "checked_at": "2026-11-29T07:00:00Z", "check_ok": True, "in_sync": False,
+                "drift_since": "2026-11-29T05:00:00Z", "errors": [], "notes": [],
+                "settings": {"enabled": True, "language_name": "Hindi", "default_profile": "compact",
+                             "default_profile_name": "1080p Compact", "codecs": ["hevc"], "seeding": "while-it-helps",
+                             "public_trackers": True, "stuck_downloads": "replace"},
+                "choices": {"languages": ["Hindi", "Tamil", "Telugu"], "default_profiles": {"compact": "1080p Compact", "family": "1080p Family"},
+                            "codecs": ["hevc", "av1", "dv"], "seeding": ["while-it-helps", "off"], "stuck_downloads": ["replace", "off"]},
+                "changes": [{"app": "radarr", "change": "update profile 1080p Compact",
+                             "detail": ["score Lang · Hindi + Original: 0 -> 2000", "quality order differs (wanted: one merged HD group at the top)"]}],
+                "findings": [{"app": "sonarr", "kind": "blackhole", "message": "Download client Usenet Blackhole (UsenetBlackhole) is enabled",
+                              "hint": "Remove it in Sonarr > Settings > Download Clients."}],
+                "last_apply": {"at": "2026-11-28T10:00:00Z", "ok": True, "changed": 12, "failed": 0},
+            }})
+
+        def mock_titles():
+            from flask import jsonify
+            return jsonify({"configured": True, "errors": [], "total": 1, "counts": {"compact": 102, "family": 1},
+                            "items": [{"kind": "movie", "id": 44, "title": "Sholay", "year": 1975, "profile": "1080p Family",
+                                       "profile_slug": "family", "has_file": True}]})
+
+        cls.app.view_functions["media_profiles.get_profiles"] = mock_profiles
+        cls.app.view_functions["media_profiles.get_titles"] = mock_titles
+
+        def mock_insights():
+            from flask import jsonify
+            film = {"kind": "movie", "profile": "1080p Compact"}
+            return jsonify({
+                "configured": True, "language": "Hindi", "compact_profile": "1080p Compact", "errors": [],
+                "generated_at": "2026-12-02T18:00:00Z", "compact_requests": {"sonarr:2:2": 1796200000},
+                "movies": {
+                    "files": 69,
+                    "coverage": {"eligible": 61, "with_both": 9, "untagged": 7, "percent": 17.0, "language": "Hindi"},
+                    "upgrade_candidates": [dict(film, id=3, title="Jaws (1975)", size_gb=9.4, audio="eng", mb_per_min=78.4)],
+                    "upgrade_candidates_total": 45,
+                    "wrong_language": [dict(film, id=8, title="Drishyam (2015)", size_gb=2.1, audio="eng", mb_per_min=21.3, original="Hindi")],
+                    "low_bitrate": [dict(film, id=9, title="A Few Good Men (1992)", size_gb=0.73, audio="untagged", mb_per_min=5.3,
+                                         quality="Bluray-720p", minimum=6.0)],
+                    "tv_incompatible": [dict(film, id=10, title="Alien (1979)", size_gb=6.0, audio="eng", mb_per_min=50.0, reason="AV1")],
+                    "oversized": [dict(film, id=3, title="Jaws (1975)", size_gb=9.4, audio="eng", mb_per_min=78.4, saving_gb=5.4, kept=False)],
+                },
+                "series": {
+                    "wrong_language": [], "tv_incompatible": [],
+                    "low_bitrate": [{"kind": "series", "id": 5, "season": 5, "title": "Friends S05", "episodes": 24, "size_gb": 1.8,
+                                     "audio": "eng", "mb_per_min": 3.5, "affected": 24, "profile": "1080p Family"}],
+                    "oversized": [
+                        {"kind": "series", "id": 2, "season": 1, "key": "sonarr:2:1", "title": "Succession S01", "episodes": 10,
+                         "size_gb": 44.5, "audio": "eng", "mb_per_min": 72.3, "saving_gb": 33.4, "kept": False, "profile": "1080p Compact",
+                         "compact": {"last_result": "would replace with pack", "last_search": "2026-12-02T09:35:01Z", "failures": 0,
+                                     "downloading": False}},
+                        {"kind": "series", "id": 2, "season": 2, "key": "sonarr:2:2", "title": "Succession S02", "episodes": 10,
+                         "size_gb": 22.0, "audio": "eng", "mb_per_min": 37.0, "saving_gb": 11.8, "kept": False, "profile": "1080p Compact",
+                         "compact": {"last_result": None, "last_search": None, "failures": 0, "downloading": False}},
+                        {"kind": "series", "id": 44, "season": 2, "key": "sonarr:44:2", "title": "Andor S02", "episodes": 12,
+                         "size_gb": 20.0, "audio": "eng", "mb_per_min": 33.5, "saving_gb": 8.9, "kept": True, "profile": "1080p Compact",
+                         "compact": {"last_result": None, "last_search": None, "failures": 0, "downloading": False}},
+                    ],
+                },
+                "space": {"reclaimable_gb": 50.6, "titles": 3, "saved_gb": 0.0, "job_state": "waiting for the next pick (every 6 hours)",
+                          "job_mode": "watch-only", "inflight": None},
+                "disk_forecast": {"ready": True, "days_until_full": 74.2, "daily_delta_gb": 2.1, "window_days": 14,
+                                  "mount": "/mnt/hdd/data", "free_gb": 290.0, "used_percent": 86.0},
+            })
+
+        def mock_scoreboard():
+            from flask import jsonify
+            row = {"apps": ["radarr"], "dead_on_arrival": 0, "dead_on_arrival_rate": 0, "enabled": True, "failing": None}
+            return jsonify({
+                "configured": True, "window_days": 30, "can_edit": True, "prowlarr_error": None, "min_finished": 5,
+                "indexers": [
+                    dict(row, indexer="LimeTorrents", grabs=20, finished=20, imported=20, import_rate=100, median_hours_to_import=0.2,
+                         prowlarr_id=3, priority=15),
+                    dict(row, indexer="1337x", grabs=47, finished=47, imported=24, import_rate=51, median_hours_to_import=0.7,
+                         prowlarr_id=4, priority=25, dead_on_arrival=2, dead_on_arrival_rate=4),
+                    dict(row, indexer="The Pirate Bay", grabs=11, finished=11, imported=11, import_rate=100, median_hours_to_import=1.9,
+                         prowlarr_id=2, priority=40, failing={"disabled_till": "2026-12-03T01:00:00Z", "since": None}),
+                ],
+                "suggestions": [
+                    {"indexer": "The Pirate Bay", "prowlarr_id": 2, "current": 40, "suggested": 25, "reason": "100% of 11 finished grabs imported"},
+                    {"indexer": "1337x", "prowlarr_id": 4, "current": 25, "suggested": 40, "reason": "51% of 47 finished grabs imported"},
+                ],
+            })
+
+        cls.app.view_functions["library_insights.get_insights"] = mock_insights
+        cls.app.view_functions["library_insights.get_scoreboard"] = mock_scoreboard
+
+        def mock_better_search():
+            from flask import jsonify
+            cand = {"tier": "1080p", "resolution": 1080, "family": "hevc10", "floor": 1.0, "has_language": False,
+                    "app_says": [], "blocked": None, "choosable": True, "indexer": "The Pirate Bay (Prowlarr)"}
+            return jsonify({
+                "success": True, "key": "sonarr:5:5", "title": "Friends S05", "language": "Hindi", "searched": 383, "total": 3,
+                "now": {"size_gb": 1.8, "gb_per_hour": 0.2, "video_mbps": 0.5, "codec": "x265", "resolution": "1280x720",
+                        "has_language": False},
+                "candidates": [
+                    dict(cand, title="Friends (1994) S05 (1080p BluRay x265 HEVC 10bit AAC 5.1 Joy)", codec="HEVC 10-bit",
+                         size_gb=6.5, gb_per_hour=0.74, video_mbps=1.6, clean=True, seeders=428, token="t1", best=True,
+                         notes=["picture about 1.6 Mbps; clean needs 1.0"]),
+                    dict(cand, title="Friends.S05.1080p.BluRay.x265", codec="HEVC 8-bit", size_gb=9.1, gb_per_hour=1.03,
+                         video_mbps=2.4, clean=True, seeders=28, token="t2",
+                         notes=["picture about 2.4 Mbps; clean needs 1.6", "the app says: 9.1 GB is larger than maximum allowed 8.0 GB"]),
+                    dict(cand, title="Friends S01-S10 (1080p BluRay x265 HEVC 10bit)", codec="HEVC 10-bit", size_gb=170.0,
+                         gb_per_hour=1.93, video_mbps=4.0, clean=True, seeders=260, token="t3", blocked="holds several seasons",
+                         choosable=False, notes=["Can't be chosen: holds several seasons"]),
+                ],
+            })
+
+        def mock_better_status():
+            from flask import jsonify
+            return jsonify({"mode": "active", "inflight": None, "items": {
+                "radarr:9": {"release": "A.Few.Good.Men.1992.1080p.BluRay.x265.10bit", "state": "waiting",
+                             "detail": "Waiting for the Download Doctor's next run (within the hour)"},
+                "sonarr:2:1": {"release": "Succession.S01.1080p.x265", "state": "failed",
+                               "detail": "failed: not finished within 7 days", "updated": 1796200000},
+                "radarr:88": {"release": "Goldfinger (1964) DS4K 1080p BDRip HEVC [Hindi English]", "state": "done",
+                              "detail": "replaced: 9.4 GB -> 5.1 GB"}}})
+
+        def mock_blocklist():
+            from flask import jsonify
+            return jsonify({"configured": True, "errors": [], "items": [
+                {"app": "sonarr", "id": 5, "key": "sonarr:26:2", "title": "Mr. Robot S02",
+                 "release": "Mr. Robot (2015) Season 02 S02 (1080p Bluray x265 HEVC 10bit AAC 5.1 Q22 Joy) [UTR]",
+                 "message": "Manually marked as failed", "date": "2026-12-08T16:35:02Z", "indexer": "1337x (Prowlarr)"},
+                {"app": "radarr", "id": 20, "key": "radarr:88", "title": "Goldfinger (1964)",
+                 "release": "Goldfinger (1964) DS4K 1080p BDRip HEVC [Hindi English]",
+                 "message": "Manually marked as failed", "date": "2026-11-28T19:10:04Z", "indexer": "1337x (Prowlarr)"}]})
+
+        cls.app.view_functions["better_copy.post_search"] = mock_better_search
+        cls.app.view_functions["better_copy.get_status"] = mock_better_status
+        cls.app.view_functions["better_copy.get_blocklist"] = mock_blocklist
+        def mock_media_activity():
+            from datetime import datetime, timedelta, timezone
+
+            from flask import jsonify
+            now = datetime.now(timezone.utc)
+
+            def ago(minutes):
+                return (now - timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            base = {"release": "x", "indexer": "1337x", "message": None, "episodes": 0}
+            return jsonify({
+                "configured": True, "errors": [], "generated_at": ago(0),
+                "attention": [{"app": "sonarr", "download_id": "P1", "title": "Mirzapur S03", "episodes": 10,
+                               "state": "importBlocked", "message": "Episode was unexpected considering the folder name"}],
+                "health": [{"app": "radarr", "level": "warning", "source": "DownloadClientCheck",
+                            "message": "Usenet Blackhole is enabled but not used"}],
+                "events": [
+                    dict(base, id="radarr:A", app="radarr", kind="imported", title="Dune: Part Two (2024)", at=ago(12),
+                         quality="Bluray-1080p", languages=["Hindi", "English"]),
+                    dict(base, id="sonarr:B", app="sonarr", kind="imported", title="Panchayat S04", episodes=8, at=ago(95),
+                         quality="WEBDL-1080p", languages=["Hindi"]),
+                    dict(base, id="radarr:C", app="radarr", kind="replaced", title="Jaws (1975)", at=ago(200),
+                         quality="Bluray-1080p", languages=["English"]),
+                    dict(base, id="radarr:D", app="radarr", kind="downloading", title="Heat (1995)", at=ago(300),
+                         quality="Bluray-1080p", languages=[]),
+                    dict(base, id="radarr:E", app="radarr", kind="failed", title="Alien (1979)", at=ago(400),
+                         quality="WEBDL-1080p", languages=[], message="Manually marked as failed"),
+                    dict(base, id="radarr:F", app="radarr", kind="imported", title="Old (2020)", at=ago(60 * 72),
+                         quality="WEBDL-1080p", languages=[]),
+                ],
+            })
+
+        cls.app.view_functions["media_activity.media_activity"] = mock_media_activity
+
+        def mock_tracker():
+            from flask import jsonify
+            row = {"kind": "movie", "app": "radarr", "seasons": [], "requested_by": "Maa", "requested_at": "2026-11-30T10:00:00Z"}
+            return jsonify({"configured": True, "errors": [], "items": [
+                dict(row, id=3, app_id=9, title="Heat (1995)", stage="downloading", progress=42.5, detail="Downloading"),
+                dict(row, id=4, app_id=12, title="Tumbbad (2018)", stage="searching", detail="No release has passed the profile yet"),
+                dict(row, id=5, app_id=None, title="Laapataa Ladies (2024)", stage="waiting", detail="Waiting for approval in Seerr"),
+                dict(row, id=6, app_id=14, title="Dhurandhar (2025)", stage="upcoming",
+                     detail="Not released yet (expected 2027-01-15); Radarr searches then"),
+                dict(row, id=7, app_id=15, kind="series", app="sonarr", seasons=[2], title="Panchayat S02", stage="ready",
+                     detail="Ready to watch"),
+            ]})
+
+        def mock_tracker_why(req_id):
+            from flask import jsonify
+            return jsonify({"success": True, "candidates": 12, "acceptable": 0, "best": None,
+                            "reasons": [{"reason": "Not enough seeders", "count": 9},
+                                        {"reason": "Custom Formats score is below minimum", "count": 3}],
+                            "summary": "All 12 releases were rejected: not enough seeders (9), custom formats score is below minimum (3)."})
+
+        def mock_cleanup():
+            from flask import jsonify
+            return jsonify({"configured": True, "errors": [], "min_days": 30, "resume_files": 27, "count": 2, "total_gb": 9.4,
+                            "recycle_bins": {"radarr": {"path": "/data/media/.recycle", "days": 7},
+                                             "sonarr": {"path": "/data/media/.recycle", "days": 7}},
+                            "items": [
+                                {"kind": "movie", "id": 1, "season": None, "title": "Dune (2021)", "files": 1, "size_gb": 5.4,
+                                 "watched_days": 40, "watched_on": "24 Oct", "played_at": 0},
+                                {"kind": "series", "id": 5, "season": 6, "title": "The Office S06", "files": 20, "size_gb": 4.0,
+                                 "watched_days": 33, "watched_on": "31 Oct", "played_at": 0}]})
+
+        cls.app.view_functions["media_requests.get_tracker"] = mock_tracker
+        cls.app.view_functions["media_requests.why_not_downloading"] = mock_tracker_why
+        cls.app.view_functions["media_requests.get_cleanup"] = mock_cleanup
 
         def mock_photos_overview():
             from flask import jsonify
@@ -452,6 +700,14 @@ class TestControlHubUiAccessibility(unittest.TestCase):
                      "count": 4, "size_bytes": 4200000000, "size_mb": 4005.4, "size_gb": 3.91, "actionable": True, "action_label": "Remove Finished", "reason": None},
                     {"id": "qbit_logs", "label": "qBittorrent Rotated Logs", "description": "Old qbittorrent.log.bak* files.",
                      "count": 2500, "size_bytes": 186646528, "size_mb": 178.0, "size_gb": 0.17, "actionable": True, "action_label": "Purge Rotated Logs", "reason": None},
+                    {"id": "recycle_verified", "label": "Media Recycle Bin (Replaced Files)",
+                     "description": "Old copies Radarr and Sonarr moved aside when a better file imported.",
+                     "count": 1, "size_bytes": 6900000000, "size_mb": 6900.0, "size_gb": 6.9, "frees_bytes": 2500000000,
+                     "actionable": True, "action_label": "Empty Verified Items", "reason": None,
+                     "titles": [{"title": "House of Cards (2013)", "files": 39, "videos": 13, "bytes": 6900000000,
+                                 "frees_bytes": 2500000000, "verified": True, "reason": None, "newest": 1796808901},
+                                {"title": "Old Show (2001)", "files": 1, "videos": 1, "bytes": 200000000, "frees_bytes": 200000000,
+                                 "verified": False, "reason": "not in the library (deleted on purpose?)", "newest": 1796808901}]},
                 ],
                 "smart": {
                     "available": True, "smartctl_installed": True,
@@ -657,7 +913,9 @@ class TestControlHubUiAccessibility(unittest.TestCase):
                     "on_battery": False,
                     "low_battery": False,
                 },
-                "yaml_snippet": "rest:\n  - resource: \"http://127.0.0.1:7575/api/integrations/homeassistant\"",
+                # Long enough to scroll, like the real snippet, so axe checks the scrollable region.
+                "yaml_snippet": "rest:\n  - resource: \"http://127.0.0.1:7575/api/integrations/homeassistant\"\n"
+                                + "".join(f"    - name: \"Homelab sensor {i}\"\n" for i in range(40)),
             })
 
         cls.app.view_functions["integrations.api_homeassistant"] = mock_integrations_ha
@@ -730,7 +988,7 @@ class TestControlHubUiAccessibility(unittest.TestCase):
         )
         self.assertEqual(login_res.status, 200)
 
-        page.goto(f"{self.base_url}/{initial_hash}", wait_until="domcontentloaded")
+        page.goto(f"{self.base_url}/{initial_hash}", wait_until="load")
         page.wait_for_selector("#hub-header")
         page.wait_for_selector(".service-row", state="attached", timeout=15000)
         page.wait_for_timeout(350)
@@ -907,6 +1165,32 @@ class TestControlHubUiAccessibility(unittest.TestCase):
         finally:
             context.close()
 
+    def test_overview_media_activity_feed_accessible(self) -> None:
+        """Section 9.6: downloads needing a manual import and app warnings first, then recent downloads."""
+        for width, height in ((1366, 900), (360, 800)):
+            context, page, console_errors, page_errors, _ = self._new_authenticated_page(width, height)
+            try:
+                page.wait_for_selector("#overview-activity-body .activity-feed-item", timeout=8000)
+                body = page.inner_text("#overview-activity-body")
+                for text in ("Needs you", "Mirzapur S03 (10 episodes): Episode was unexpected", "Usenet Blackhole",
+                             "Recent downloads", "Dune: Part Two (2024)", "Hindi + English", "12 min ago",
+                             "Panchayat S04 (8 episodes)", "Replaced", "Downloading", "Failed", "Manually marked as failed"):
+                    self.assertIn(text, body)
+                self.assertNotIn("Old (2020)", body, "older than 48 hours is left out")
+                self.assertEqual(page.locator("#overview-activity-body .activity-feed-item").count(), 5)
+                self._assert_layout_and_touch_targets(page, width, f"overview-feed@{width}")
+                page.evaluate("window.scrollTo(0, 0)")
+                self._assert_axe_wcag_aa(page, f"dark:overview-feed@{width}x{height}")
+                page.click("#btn-theme-toggle")
+                page.wait_for_function("() => document.documentElement.dataset.theme === 'light'")
+                page.wait_for_timeout(600)
+                page.evaluate("window.scrollTo(0, 0)")
+                self._assert_axe_wcag_aa(page, f"light:overview-feed@{width}x{height}")
+                self.assertEqual(page_errors, [])
+                self.assertEqual(console_errors, [])
+            finally:
+                context.close()
+
     def test_alerts_dialog_phone_layout_keyboard_and_axe(self) -> None:
         context, page, _, page_errors, _ = self._new_authenticated_page(360, 800)
         try:
@@ -917,10 +1201,17 @@ class TestControlHubUiAccessibility(unittest.TestCase):
             modal = page.locator("#alerts-modal")
             modal.wait_for(state="visible", timeout=5000)
             page.wait_for_selector("#alerts-channels fieldset[data-channel='ntfy']")
-            self.assertEqual(page.locator("#alerts-rules [data-rule]").count(), 11)
+            self.assertEqual(page.locator("#alerts-rules [data-rule]").count(), 18)  # 11 + 7 media pipeline rules
+            self.assertTrue(page.is_visible("#alerts-rule-disk_forecast-days"), "rule options get labelled inputs")
             page.click("#alerts-channels fieldset[data-channel='ntfy'] button:has-text('New topic')")
             topic = page.input_value("#alerts-ntfy-topic")
             self.assertTrue(topic.startswith("homelab-") and len(topic) >= 20)
+            # Family notifications (plan 9.6): their own topic, episodes on by default
+            self.assertFalse(page.is_checked("#alerts-family-enabled"))
+            self.assertTrue(page.is_checked("#alerts-family-episodes"))
+            page.click("#alerts-family-ntfy-new")
+            family_topic = page.input_value("#alerts-family-ntfy")
+            self.assertTrue(family_topic.startswith("homelab-") and family_topic != topic)
             for _ in range(8):
                 page.keyboard.press("Tab")
                 inside = page.evaluate("() => document.getElementById('alerts-modal').contains(document.activeElement)")
@@ -1209,6 +1500,293 @@ class TestControlHubUiAccessibility(unittest.TestCase):
             finally:
                 context.close()
 
+    def test_release_profiles_card_accessible(self) -> None:
+        for width, height in ((1366, 900), (360, 800)):
+            context, page, console_errors, page_errors, _ = self._new_authenticated_page(width, height, "#/apps")
+            try:
+                page.wait_for_selector("#release-profiles-panel:not([hidden]) .doctor-stats", timeout=8000)
+                body = page.inner_text("#profiles-body")
+                for text in ("Hindi", "1080p Compact", "update profile 1080p Compact", "Usenet Blackhole", "Download Clients"):
+                    self.assertIn(text, body)
+                self.assertIn("Drift found", page.inner_text("#profiles-state-pill"))
+                page.click("#profiles-prefs-details > summary")
+                self.assertEqual(page.input_value("#profiles-pref-language"), "Hindi")
+                self.assertTrue(page.is_checked('#profiles-prefs-form input[value="hevc"]'))
+                page.click("#profiles-titles-details > summary")
+                page.wait_for_selector("#profiles-titles-list button[data-switch-id]", timeout=8000)
+                self.assertIn("Move to 1080p Compact", page.inner_text("#profiles-titles-list"))
+                self.assertIn("(1)", page.inner_text("#profiles-titles-summary"))
+                self._assert_layout_and_touch_targets(page, width, f"apps-profiles@{width}")
+                self._assert_axe_wcag_aa(page, f"dark:apps-profiles@{width}x{height}")
+                page.click("#btn-theme-toggle")
+                page.wait_for_function("() => document.documentElement.dataset.theme === 'light'")
+                page.wait_for_timeout(600)
+                # Content scrolled under the sticky header counts as "obscured" for axe target-size,
+                # so check from a fixed scroll position rather than wherever the clicks left it.
+                page.evaluate("window.scrollTo(0, 0)")
+                self._assert_axe_wcag_aa(page, f"light:apps-profiles@{width}x{height}")
+                self.assertEqual(page_errors, [])
+                self.assertEqual(console_errors, [])
+            finally:
+                context.close()
+
+    def test_library_insights_card_and_scoreboard_accessible(self) -> None:
+        """Section 9.4: coverage, space, file issues and the indexer scoreboard, every section open."""
+        for width, height in ((1366, 900), (360, 800)):
+            context, page, console_errors, page_errors, _ = self._new_authenticated_page(width, height, "#/apps")
+            try:
+                page.wait_for_selector("#library-insights-panel:not([hidden]) .doctor-stats", timeout=8000)
+                stats = page.inner_text("#insights-body")
+                for text in ("17%", "50.6 GB", "about 74 days", "9 of 54 films", "watch-only"):
+                    self.assertIn(text, stats)
+                for summary in page.query_selector_all("#insights-lists details > summary"):
+                    summary.click()
+                lists = page.inner_text("#insights-lists")
+                for text in ("Succession S01", "would replace with pack", "Requested: searched on the next hourly run",
+                             "Never compacted (tagged keep)", "Drishyam (2015)", "below the 6 MB/min minimum", "AV1",
+                             "Showing 1 of 45", "The Pirate Bay: priority 40 \u2192 25", "Paused by Prowlarr",
+                             "2 replaced by the Doctor"):
+                    self.assertIn(text, lists)
+                self.assertTrue(page.locator('button[aria-label="Find a compact version now: Succession S01"]').is_visible())
+                self.assertTrue(page.locator('button[aria-label="Allow compact replacement: Andor S02"]').is_visible())
+                self._assert_layout_and_touch_targets(page, width, f"apps-insights@{width}")
+                page.evaluate("window.scrollTo(0, 0)")  # nothing under the sticky header
+                self._assert_axe_wcag_aa(page, f"dark:apps-insights@{width}x{height}")
+                page.click('button[aria-label="Set The Pirate Bay to priority 25"]')
+                page.wait_for_selector("#confirm-action-modal:not([hidden])", timeout=5000)
+                self.assertIn("40 becomes 25", page.inner_text("#confirm-action-modal"))
+                self._assert_axe_wcag_aa(page, f"dark:apps-insights-confirm@{width}x{height}")
+                page.keyboard.press("Escape")
+                page.click("#btn-theme-toggle")
+                page.wait_for_function("() => document.documentElement.dataset.theme === 'light'")
+                page.wait_for_timeout(600)
+                page.evaluate("window.scrollTo(0, 0)")  # nothing under the sticky header
+                self._assert_axe_wcag_aa(page, f"light:apps-insights@{width}x{height}")
+                self.assertEqual(page_errors, [])
+                self.assertEqual(console_errors, [])
+            finally:
+                context.close()
+
+    def test_choose_a_better_copy_and_blocklist_accessible(self) -> None:
+        """Hub roadmap items 4 and 5: ranked candidates open under their row; the blocklist has Retry."""
+        for width, height in ((1366, 900), (360, 800)):
+            context, page, console_errors, page_errors, _ = self._new_authenticated_page(width, height, "#/apps")
+            try:
+                page.wait_for_selector("#library-insights-panel:not([hidden]) .doctor-stats", timeout=8000)
+                for summary in page.query_selector_all("#insights-lists details > summary"):
+                    summary.click()
+                lists = page.inner_text("#insights-lists")
+                for text in ("Waiting for the Download Doctor", "Failed. failed: not finished within 7 days",
+                             "Blocklist (2)", "Mr. Robot S02", "Retry: Done. replaced: 9.4 GB -> 5.1 GB"):
+                    self.assertIn(text, lists)
+                page.click('button[aria-label="Choose a better copy: Friends S05"]')
+                page.wait_for_selector('[role="group"][aria-label="Copies of Friends S05"]', timeout=8000)
+                group = page.inner_text('[role="group"][aria-label="Copies of Friends S05"]')
+                for text in ("Best value", "Now: 1280x720 x265 · picture about 0.5 Mbps", "383 results; 3 hold the whole season",
+                             "6.5 GB (0.74 GB/h)", "428 seeders", "the app says: 9.1 GB is larger", "Can't be chosen: holds several seasons"):
+                    self.assertIn(text, group)
+                self.assertEqual(page.locator('[aria-label="Copies of Friends S05"] button[data-insight="use"]').count(), 2,
+                                 "the unchoosable release has no button")
+                self._assert_layout_and_touch_targets(page, width, f"apps-better-copy@{width}")
+                page.evaluate("window.scrollTo(0, 0)")
+                self._assert_axe_wcag_aa(page, f"dark:apps-better-copy@{width}x{height}")
+                page.click('button[aria-label="Use this copy for Friends S05: Friends (1994) S05 (1080p BluRay x265 HEVC 10bit AAC 5.1 Joy)"]')
+                page.wait_for_selector("#confirm-action-modal:not([hidden])", timeout=5000)
+                self.assertIn("recycle bin for 7 days", page.inner_text("#confirm-action-modal"))
+                self._assert_axe_wcag_aa(page, f"dark:apps-better-copy-confirm@{width}x{height}")
+                page.keyboard.press("Escape")
+                page.click('button[aria-label="Retry Mr. Robot (2015) Season 02 S02 (1080p Bluray x265 HEVC 10bit AAC 5.1 Q22 Joy) [UTR]"]')
+                page.wait_for_selector("#confirm-action-modal:not([hidden])", timeout=5000)
+                self.assertIn("blocklist entry is removed", page.inner_text("#confirm-action-modal"))
+                page.keyboard.press("Escape")
+                page.click('button[aria-label="Hide the copies of Friends S05"]')
+                self.assertEqual(page.locator('[aria-label="Copies of Friends S05"]').count(), 0)
+                page.click("#btn-theme-toggle")
+                page.wait_for_function("() => document.documentElement.dataset.theme === 'light'")
+                page.wait_for_timeout(600)
+                page.evaluate("window.scrollTo(0, 0)")
+                self._assert_axe_wcag_aa(page, f"light:apps-better-copy@{width}x{height}")
+                self.assertEqual(page_errors, [])
+                self.assertEqual(console_errors, [])
+            finally:
+                context.close()
+
+    def test_update_channel_develop_accessible(self) -> None:
+        """Hub roadmap item 6: Stable/Develop channel on the Updates card, and a develop update asks first."""
+        type(self).updates_channel = "develop"
+        try:
+            for width, height in ((1366, 900), (360, 800)):
+                context, page, console_errors, page_errors, _ = self._new_authenticated_page(width, height, "#/apps")
+                try:
+                    page.wait_for_selector("#updates-channel:not([hidden])", timeout=8000)
+                    page.wait_for_selector('button[aria-label="Update Homelab Blueprint to develop a1b2c3d"]', timeout=8000)
+                    self.assertEqual(page.get_attribute('#updates-channel [data-channel="develop"]', "aria-pressed"), "true")
+                    note = page.inner_text("#updates-channel-note")
+                    for text in ("whose GitHub Actions checks all passed", "a1b2c3d: feat: choose a better copy (#119)",
+                                 "1 newer still being checked", "running 9f8e7d6 (on branch develop)"):
+                        self.assertIn(text, note)
+                    page.locator("#updates-panel").scroll_into_view_if_needed()
+                    self._assert_layout_and_touch_targets(page, width, f"apps-update-channel@{width}")
+                    page.evaluate("window.scrollTo(0, 0)")
+                    self._assert_axe_wcag_aa(page, f"dark:apps-update-channel@{width}x{height}")
+                    page.click('button[aria-label="Update Homelab Blueprint to develop a1b2c3d"]')
+                    page.wait_for_selector("#confirm-action-modal:not([hidden])", timeout=5000)
+                    modal = page.inner_text("#confirm-action-modal")
+                    self.assertIn("develop a1b2c3d", modal)
+                    self.assertIn("puts the old checkout back", modal)
+                    self.assertNotIn("moves it off that branch", modal)
+                    self._assert_axe_wcag_aa(page, f"dark:apps-update-channel-confirm@{width}x{height}")
+                    page.keyboard.press("Escape")
+                    page.click("#btn-theme-toggle")
+                    page.wait_for_function("() => document.documentElement.dataset.theme === 'light'")
+                    page.wait_for_timeout(600)
+                    page.evaluate("window.scrollTo(0, 0)")
+                    self._assert_axe_wcag_aa(page, f"light:apps-update-channel@{width}x{height}")
+                    self.assertEqual(page_errors, [])
+                    self.assertEqual(console_errors, [])
+                finally:
+                    context.close()
+        finally:
+            type(self).updates_channel = "stable"
+
+    def test_requests_and_cleanup_card_accessible(self) -> None:
+        """Section 9.7: request stages, the "why isn't it downloading?" answer, and watched titles to delete."""
+        for width, height in ((1366, 900), (360, 800)):
+            context, page, console_errors, page_errors, _ = self._new_authenticated_page(width, height, "#/apps")
+            try:
+                page.wait_for_selector("#requests-cleanup-panel:not([hidden]) .doctor-stats", timeout=8000)
+                stats = page.inner_text("#requests-body")
+                for text in ("Open requests", "9.4 GB"):
+                    self.assertIn(text, stats)
+                # A zero count shows as 0, not blank (escapeHtml used to drop every falsy value)
+                self.assertEqual(page.evaluate("import('/js/shared/formatters.js').then((m) => [m.escapeHtml(0), m.escapeHtml(null), m.escapeHtml(undefined)])"),
+                                 ["0", "", ""])
+                lists = page.inner_text("#requests-lists")
+                for text in ("Heat (1995)", "42.5%", "Tumbbad (2018)", "Waiting for approval", "Not out yet",
+                             "expected 2027-01-15", "Requested by Maa"):
+                    self.assertIn(text, lists)
+                page.click("button[aria-label=\"Why isn't it downloading: Tumbbad (2018)\"]")
+                page.wait_for_selector("#requests-lists .request-reasons", timeout=5000)
+                self.assertIn("Not enough seeders (9)", page.inner_text("#requests-lists"))
+                page.click('#requests-lists details[data-section="cleanup"] > summary')
+                lists = page.inner_text("#requests-lists")
+                for text in ("Dune (2021)", "The Office S06", "20 files", "33 days ago", "removed after 7 days"):
+                    self.assertIn(text, lists)
+                self._assert_layout_and_touch_targets(page, width, f"apps-requests@{width}")
+                page.evaluate("window.scrollTo(0, 0)")  # nothing under the sticky header
+                self._assert_axe_wcag_aa(page, f"dark:apps-requests@{width}x{height}")
+                page.click('button[aria-label="Delete: The Office S06"]')
+                page.wait_for_selector("#confirm-action-modal:not([hidden])", timeout=5000)
+                self.assertIn("Sonarr stops monitoring it", page.inner_text("#confirm-action-modal"))
+                self._assert_axe_wcag_aa(page, f"dark:apps-requests-confirm@{width}x{height}")
+                page.keyboard.press("Escape")
+                page.click("#btn-theme-toggle")
+                page.wait_for_function("() => document.documentElement.dataset.theme === 'light'")
+                page.wait_for_timeout(600)
+                page.evaluate("window.scrollTo(0, 0)")  # nothing under the sticky header
+                self._assert_axe_wcag_aa(page, f"light:apps-requests@{width}x{height}")
+                self.assertEqual(page_errors, [])
+                self.assertEqual(console_errors, [])
+            finally:
+                context.close()
+
+    def test_download_doctor_card_and_enriched_queue_accessible(self) -> None:
+        from core import telemetry_sampler
+
+        item = {"name": "Goldfinger.1964.DS4K.1080p.BDRip.HEVC.[Hindi.English]", "hash": DOCTOR_HASH.lower(),
+                "state": "stalledDL", "health": "stalled", "category": "radarr", "priority": 1, "progress": 4.0,
+                "dl_mbs": 0.0, "up_mbs": 0.0, "size_gb": 5.2, "completed_gb": 0.21, "eta": "Unknown",
+                "seeds": 0, "peers": 3, "availability": 0.41, "last_activity": 0}
+        with telemetry_sampler.telemetry_lock:
+            saved = telemetry_sampler.telemetry_state["torrents_queue"]
+            telemetry_sampler.telemetry_state["torrents_queue"] = dict(saved, status="connected", items=[item], total_count=1)
+        try:
+            for width, height in ((1366, 900), (360, 800)):
+                context, page, console_errors, page_errors, _ = self._new_authenticated_page(width, height, "#/apps")
+                try:
+                    page.wait_for_selector("#download-doctor-panel:not([hidden]) .doctor-stats", timeout=8000)
+                    body = page.inner_text("#doctor-body")
+                    self.assertIn("Spectre (2015)", body)
+                    self.assertIn("imported after 1.2 h", body)
+                    self.assertIn("Supergirl (2026)", body)
+                    self.assertIn("Watch-only", page.inner_text("#doctor-mode-pill"))
+                    page.wait_for_selector(".torrent-media-line:not([hidden])", timeout=8000)
+                    line = page.inner_text(".torrent-media-line")
+                    for text in ("Goldfinger (1964)", "HI+EN", "score 5010", "would replace in 3 h 18 m"):
+                        self.assertIn(text, line)
+                    self.assertTrue(page.locator(".btn-doc-replace").is_visible())
+                    self.assertTrue(page.locator(".btn-doc-protect").is_visible())
+                    self.assertFalse(page.locator(".btn-tor-delete-files").is_visible(),
+                                     "app-owned downloads use the app's actions, not qBittorrent's deletes")
+                    self.assertTrue(page.get_attribute(".btn-doc-link", "href").endswith(":7878/movie/goldfinger-1964"))
+                    page.wait_for_selector(".btn-doc-family:not([hidden])", timeout=8000)
+                    self.assertEqual(page.inner_text(".btn-doc-family"), "Move to 1080p Family")
+                    self._assert_layout_and_touch_targets(page, width, f"apps-doctor@{width}")
+                    self._assert_axe_wcag_aa(page, f"dark:apps-doctor@{width}x{height}")
+                    page.click("#btn-theme-toggle")
+                    page.wait_for_function("() => document.documentElement.dataset.theme === 'light'")
+                    page.wait_for_timeout(600)   # let the colour transitions finish before measuring contrast
+                    self._assert_axe_wcag_aa(page, f"light:apps-doctor@{width}x{height}")
+                    self.assertEqual(page_errors, [])
+                    self.assertEqual(console_errors, [])
+                finally:
+                    context.close()
+        finally:
+            with telemetry_sampler.telemetry_lock:
+                telemetry_sampler.telemetry_state["torrents_queue"] = saved
+
+    def test_now_playing_on_tvs_overview_and_connections_accessible(self) -> None:
+        """Section 9.5: a video open on the share reads as '<TV> is playing <title>';
+        a mapped share with nothing open is shown as idle, not as activity (D5)."""
+        from core import telemetry_sampler
+
+        playing = [{"client_ip": "192.0.2.31", "name": "Living Room TV", "is_known_device": True,
+                    "title": "Dune Part Two (2024)", "kind": "movie", "file": "Dune Part Two (2024).mkv",
+                    "opened_at": "2026-12-02T20:54:33+05:30", "writing": False}]
+        clients = [
+            {"ip": "192.0.2.20", "name": "", "shares": ["MediaDrive", "RootFS"], "share": "MediaDrive, RootFS",
+             "connected_at": "2026-12-02T19:32:28+05:30", "open_files": 0},
+            {"ip": "192.0.2.31", "name": "Living Room TV", "shares": ["MediaDrive"], "share": "MediaDrive",
+             "connected_at": "2026-12-02T20:00:00+05:30", "open_files": 1},
+        ]
+        with telemetry_sampler.telemetry_lock:
+            saved = telemetry_sampler.telemetry_state["storage_ops"]
+            telemetry_sampler.telemetry_state["storage_ops"] = dict(
+                saved, smb_clients=clients, smb_now_playing=playing, smb_open_files_supported=True)
+        try:
+            for width, height in ((1366, 900), (360, 800)):
+                context, page, console_errors, page_errors, _ = self._new_authenticated_page(width, height)
+                try:
+                    page.wait_for_function(
+                        "() => (document.getElementById('overview-activity-body')?.textContent || '')"
+                        ".includes('Living Room TV is playing Dune Part Two (2024)')",
+                        timeout=8000,
+                    )
+                    self.assertNotIn("share mount", page.inner_text("#overview-activity-body"),
+                                     "an idle mapped share is not activity")
+                    self._assert_axe_wcag_aa(page, f"dark:overview-now-playing@{width}x{height}")
+                    self._navigate_view(page, "system")
+                    page.wait_for_function(
+                        "() => (document.getElementById('storage-ops-list')?.textContent || '').includes('Mounted, idle')",
+                        timeout=8000,
+                    )
+                    ops = page.inner_text("#storage-ops-list")
+                    self.assertIn("Living Room TV · Dune Part Two (2024)", ops)
+                    self.assertIn("1 file open", ops)
+                    self._assert_layout_and_touch_targets(page, width, f"system-now-playing@{width}")
+                    self._assert_axe_wcag_aa(page, f"dark:system-now-playing@{width}x{height}")
+                    page.click("#btn-theme-toggle")
+                    page.wait_for_function("() => document.documentElement.dataset.theme === 'light'")
+                    page.wait_for_timeout(600)   # let the colour transitions finish before measuring contrast
+                    self._assert_axe_wcag_aa(page, f"light:system-now-playing@{width}x{height}")
+                    self.assertEqual(page_errors, [])
+                    self.assertEqual(console_errors, [])
+                finally:
+                    context.close()
+        finally:
+            with telemetry_sampler.telemetry_lock:
+                telemetry_sampler.telemetry_state["storage_ops"] = saved
+
     def test_schedules_panel_clash_and_editor_accessible(self) -> None:
         for width, height in ((1366, 900), (360, 800)):
             context, page, _, page_errors, _ = self._new_authenticated_page(width, height, "#/system")
@@ -1273,7 +1851,7 @@ class TestControlHubUiAccessibility(unittest.TestCase):
                     data={"password": "FamilyViewPass1!"},
                 )
                 self.assertEqual(login_res.status, 200)
-                page.goto(f"{self.base_url}/#/overview", wait_until="domcontentloaded")
+                page.goto(f"{self.base_url}/#/overview", wait_until="load")
                 page.wait_for_selector("#family-mode-banner", state="visible", timeout=5000)
                 page.wait_for_selector("#family-whats-new-panel", state="visible", timeout=5000)
                 page.wait_for_function(
@@ -1350,6 +1928,8 @@ class TestControlHubUiAccessibility(unittest.TestCase):
             context, page, _, page_errors, _ = self._new_authenticated_page(width, height, "#/system")
             try:
                 page.wait_for_selector("#integrations-ha-yaml", state="visible", timeout=5000)
+                self.assertEqual(page.get_attribute("#integrations-ha-yaml", "tabindex"), "0",
+                                 "the scrolling YAML snippet must be reachable by keyboard")
                 self.assertIn("Back-UPS 1500", page.inner_text("#integrations-ups-body"))
 
                 # Switch theme to High-Contrast and sweep all 5 views for WCAG AA compliance
@@ -1382,7 +1962,7 @@ class TestControlHubUiAccessibility(unittest.TestCase):
                     page.evaluate("() => document.getElementById('integrations-panel')?.dataset.userHidden"),
                     "true",
                 )
-                page.reload(wait_until="domcontentloaded")
+                page.reload(wait_until="load")
                 page.wait_for_function(
                     "() => document.getElementById('integrations-panel')?.dataset.userHidden === 'true'",
                     timeout=5000,

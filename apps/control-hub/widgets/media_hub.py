@@ -100,18 +100,37 @@ def _arr_calendar_and_wanted(base_url: str, api_key: str, kind: str) -> Tuple[bo
             cal_items.append({"kind": kind, "title": label, "date": date_str, "has_file": bool(entry.get("hasFile"))})
 
     wanted_items: List[Dict[str, Any]] = []
-    w_code, w_data = _api_get(f"{base_url.rstrip('/')}/api/v3/wanted/missing", headers=headers, params={"pageSize": 8})
+    w_params: Dict[str, Any] = {"pageSize": 8} if kind == "movie" else {"pageSize": 8, "includeSeries": "true"}
+    w_code, w_data = _api_get(f"{base_url.rstrip('/')}/api/v3/wanted/missing", headers=headers, params=w_params)
     if w_code == 200 and isinstance(w_data, dict):
         for rec in w_data.get("records") or []:
             if kind == "movie":
                 label = rec.get("title") or "Movie"
+                title_id, profile_id = rec.get("id"), rec.get("qualityProfileId")
             else:
-                series = (rec.get("series") or {}).get("title") or ""
+                series = rec.get("series") or {}
                 ep = f"S{int(rec.get('seasonNumber') or 0):02d}E{int(rec.get('episodeNumber') or 0):02d}"
-                label = f"{series} {ep}".strip()
-            wanted_items.append({"kind": kind, "title": label})
+                label = f"{series.get('title') or ''} {ep}".strip()
+                title_id, profile_id = rec.get("seriesId"), series.get("qualityProfileId")
+            # The id and profile let the dashboard offer the per-title "1080p Family" switch.
+            wanted_items.append({"kind": kind, "title": label, "title_kind": "movie" if kind == "movie" else "series",
+                                 "title_id": title_id, "profile_id": profile_id})
 
     return (c_code == 200 or w_code == 200), cal_items, wanted_items
+
+
+def _name_profiles(items: List[Dict[str, Any]]) -> None:
+    """Adds the quality profile name to each wanted item (names are cached for an hour)."""
+    from widgets.download_doctor import _profiles  # the same cached id -> name map as the queue
+
+    maps: Dict[str, Dict[int, str]] = {}
+    for item in items:
+        app, url, key = ("radarr", RADARR_URL, RADARR_API_KEY) if item.get("kind") == "movie" else ("sonarr", SONARR_URL, SONARR_API_KEY)
+        if item.get("profile_id") is None or not key:
+            continue
+        if app not in maps:
+            maps[app] = _profiles(app, url, key)
+        item["profile"] = maps[app].get(int(item["profile_id"]))
 
 
 def _jellyfin_recent() -> Dict[str, Any]:
@@ -142,6 +161,7 @@ def media_overview():
 
     calendar = sorted([*radarr_cal, *sonarr_cal], key=lambda x: x.get("date") or "9999-99-99")
     wanted = [*radarr_want, *sonarr_want]
+    _name_profiles(wanted)
     return jsonify({
         "requests": seerr,
         "calendar": {

@@ -18,6 +18,7 @@ const CARD_CATALOG = [
   { id: "family-whats-new-panel", label: "What's New & Requests", view: "Overview" },
   { id: "services-matrix-section", label: "Managed Containers", view: "Apps" },
   { id: "torrent-downloads-panel", label: "Current Downloads", view: "Apps" },
+  { id: "download-doctor-panel", label: "Download Doctor", view: "Apps" },
   { id: "media-hub-panel", label: "Media Pipeline & Indexers", view: "Apps" },
   { id: "updates-panel", label: "Release Updates", view: "Apps" },
   { id: "history-insights-panel", label: "History & Monthly Insights", view: "System" },

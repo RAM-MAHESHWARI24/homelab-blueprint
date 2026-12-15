@@ -19,6 +19,10 @@ import { fetchSleepStatus, setupSleepGuard } from "./widgets/sleepGuard.js";
 import { drawLanSparkline, fetchSpeedometers, setupNetworkSpeed } from "./widgets/networkSpeed.js";
 import { fetchNetworkOverview, setupNetworkOverview } from "./widgets/networkOverview.js";
 import { setupCurrentDownloads } from "./widgets/currentDownloads.js";
+import { fetchDownloadDoctor, setupDownloadDoctor } from "./widgets/downloadDoctor.js";
+import { fetchReleaseProfiles, setupReleaseProfiles } from "./widgets/releaseProfiles.js";
+import { fetchLibraryInsights, setupLibraryInsights } from "./widgets/libraryInsights.js";
+import { fetchRequestsCleanup, setupRequestsCleanup } from "./widgets/requestsCleanup.js";
 import { fetchBackupStatus, setBackupVisibilityCallback, setupBackupSync } from "./widgets/backupSync.js";
 import { fetchPhotosOverview, setupPhotosHub } from "./widgets/photosHub.js";
 import { fetchTvUpdaterStatus, setTvVisibilityCallback, setupTvUpdater } from "./widgets/tvUpdater.js";
@@ -29,6 +33,7 @@ import { fetchServices, setupServiceMatrix } from "./widgets/serviceMatrix.js";
 import { fetchNetplanStatus, setupConfigCenter } from "./widgets/configCenter.js";
 import { fetchIndexerStatus, setupIndexers } from "./widgets/indexers.js";
 import { fetchMediaHub, setupMediaHub } from "./widgets/mediaHub.js";
+import { fetchMediaActivity } from "./widgets/mediaActivity.js";
 import { fetchAlerts, setupAlerts } from "./widgets/alerts.js";
 import { fetchUpdates, setupUpdates } from "./widgets/updates.js";
 import { setupHelpDrawer } from "./widgets/helpDrawer.js";
@@ -137,6 +142,7 @@ async function pollMediumTelemetry() {
       fetchSleepStatus(),
       fetchServices(),
       fetchMediaHub(),
+      fetchMediaActivity(),
     ]);
     return;
   }
@@ -150,6 +156,11 @@ async function pollMediumTelemetry() {
     fetchServices(),
     fetchIndexerStatus(),
     fetchMediaHub(),
+    fetchMediaActivity(),
+    fetchDownloadDoctor(),
+    fetchReleaseProfiles(),
+    fetchLibraryInsights(),
+    fetchRequestsCleanup(),
     fetchAlerts(),
     fetchNetplanStatus(),
     fetchNetworkOverview(),
@@ -322,6 +333,10 @@ document.addEventListener("DOMContentLoaded", async () => {
   setupNetworkSpeed();
   setupNetworkOverview();
   setupCurrentDownloads();
+  setupDownloadDoctor();
+  setupReleaseProfiles();
+  setupLibraryInsights();
+  setupRequestsCleanup();
   setupBackupSync();
   setupPhotosHub();
   setupStorageHub();

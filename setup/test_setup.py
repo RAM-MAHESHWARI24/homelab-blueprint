@@ -7,6 +7,7 @@ hardlink verification, secrets generation, static assets and a dry-run deploy.
 """
 
 import json
+import os
 import sys
 import threading
 import time
@@ -126,6 +127,99 @@ def test_photo_external_mount():
     compose = (REPO_ROOT / "apps" / "noodle-gallery" / "docker-compose.yml").read_text(encoding="utf-8")
     assert "${EXTERNAL_LIBRARY_MOUNT_PATH:-/mnt/media}:${EXTERNAL_LIBRARY_MOUNT_MODE:-ro}" in compose
     print("  [OK] defaults /mnt/media:ro, overrides kept, bad values fall back")
+
+
+def test_tv_config_render():
+    """The TV config ships no made-up TVs, and a re-render keeps the TVs already configured."""
+    import shutil
+    import tempfile
+    sys.path.insert(0, str(REPO_ROOT / "apps" / "control-hub"))
+    from core.config_core.env_manager import sync_all_blueprint_envs
+
+    print("Testing the TV auto-updater config render...")
+    tmp = Path(tempfile.mkdtemp(prefix="tv_cfg_"))
+    try:
+        module = tmp / "apps" / "tv-autoupdater"
+        module.mkdir(parents=True)
+        shutil.copy(REPO_ROOT / "apps" / "tv-autoupdater" / "config.example.json", module / "config.example.json")
+        out = Path(sync_all_blueprint_envs(str(tmp), {})["tv_autoupdater_config"])
+        assert json.loads(out.read_text(encoding="utf-8"))["target_profiles"] == [], "a fresh install has no TVs"
+
+        mine = [{"id": "attic_tv", "name": "Attic", "match_models": ["r4"], "default_ip": "10.0.0.9", "port": 5555}]
+        data = json.loads(out.read_text(encoding="utf-8"))
+        data["target_profiles"] = mine
+        out.write_text(json.dumps(data), encoding="utf-8")
+        sync_all_blueprint_envs(str(tmp), {})
+        assert json.loads(out.read_text(encoding="utf-8"))["target_profiles"] == mine, "a re-render keeps configured TVs"
+
+        sync_all_blueprint_envs(str(tmp), {"tv_ips": ["10.0.0.7"]})
+        ids = [t["id"] for t in json.loads(out.read_text(encoding="utf-8"))["target_profiles"]]
+        assert ids == ["tv_1"], ids
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    print("  [OK] no built-in TVs, configured TVs kept, wizard IPs still win")
+
+
+def test_release_preferences():
+    """Release preferences: defaults, validation, and upgrades that keep (or default off) the pack."""
+    from setup.installer.release_prefs import normalize_release_prefs, supported_languages
+
+    print("Testing release preference validation and upgrade defaults...")
+    langs = supported_languages(REPO_ROOT)
+    pack_langs = json.loads((REPO_ROOT / "apps" / "mediaserver" / "profiles" / "languages.json").read_text(encoding="utf-8"))
+    assert langs == [entry["name"] for entry in pack_langs["languages"]] and "Hindi" in langs, langs
+
+    prefs, errors = normalize_release_prefs({}, REPO_ROOT)
+    assert not errors and prefs["media_profiles"] is True and prefs["media_second_language"] == ""
+    assert prefs["media_default_profile"] == "compact" and prefs["media_codecs"] == ["hevc"], prefs
+
+    prefs, errors = normalize_release_prefs({"media_second_language": "hindi", "media_default_profile": "family",
+                                             "media_codecs": "av1,hevc", "media_seeding": "off"}, REPO_ROOT)
+    assert not errors, errors
+    assert prefs["media_second_language"] == "Hindi" and prefs["media_codecs"] == ["hevc", "av1"]
+
+    for bad in ({"media_default_profile": "family"}, {"media_second_language": "Klingon"},
+                {"media_codecs": ["vp9"]}, {"media_seeding": "forever"}, {"media_stuck_downloads": "maybe"}):
+        _, errors = normalize_release_prefs(bad, REPO_ROOT)
+        assert errors, f"expected an error for {bad}"
+
+    # Upgrade from a pre-pack install: no media_* keys, env without MEDIA_PROFILES -> off.
+    prefs, _ = normalize_release_prefs({}, REPO_ROOT, existing_env={"PUID": "1000"})
+    assert prefs["media_profiles"] is False, prefs
+    prefs, _ = normalize_release_prefs({}, REPO_ROOT, existing_env={"MEDIA_PROFILES": "on", "MEDIA_SECOND_LANGUAGE": "Tamil",
+                                                                    "MEDIA_CODECS": "hevc,dv"})
+    assert prefs["media_profiles"] is True and prefs["media_second_language"] == "Tamil" and prefs["media_codecs"] == ["hevc", "dv"]
+    prefs, _ = normalize_release_prefs({"media_profiles": True}, REPO_ROOT, existing_env={"PUID": "1000"})
+    assert prefs["media_profiles"] is True, "an explicit wizard answer wins over the upgrade default"
+    print("  [OK] defaults, validation and upgrade behaviour")
+
+
+def test_schema_migrator_upgrade_default():
+    """The schema migrator adds MEDIA_PROFILES=off to an existing mediaserver.env."""
+    import tempfile
+    from setup.installer.schema_migrator import migrate_single_env
+
+    print("Testing the schema migrator's upgrade default for MEDIA_PROFILES...")
+    with tempfile.TemporaryDirectory() as tmp:
+        env = Path(tmp) / "mediaserver.env"
+        env.write_text("PUID=1000\nPGID=1000\n", encoding="utf-8")
+        result = migrate_single_env(env, REPO_ROOT / "apps" / "mediaserver" / ".env.example", backup_dir=Path(tmp) / "bak")
+        assert result["success"] and "MEDIA_PROFILES" in result["injected_keys"], result
+        text = env.read_text(encoding="utf-8")
+        assert "\nMEDIA_PROFILES=off\n" in text and "MEDIA_PROFILES=on" not in text, text
+        assert "MEDIA_SECOND_LANGUAGE=" in text
+        if os.name == "posix":  # env files hold secrets: the rewrite must keep the original's mode
+            secret = Path(tmp) / "secret.env"
+            secret.write_text("PUID=1000\n", encoding="utf-8")
+            secret.chmod(0o600)
+            migrate_single_env(secret, REPO_ROOT / "apps" / "mediaserver" / ".env.example", backup_dir=Path(tmp) / "bak")
+            assert (secret.stat().st_mode & 0o777) == 0o600, oct(secret.stat().st_mode)
+            shared = Path(tmp) / "shared.env"
+            shared.write_text("PUID=1000\n", encoding="utf-8")
+            shared.chmod(0o640)
+            migrate_single_env(shared, REPO_ROOT / "apps" / "mediaserver" / ".env.example", backup_dir=Path(tmp) / "bak")
+            assert (shared.stat().st_mode & 0o777) == 0o640, oct(shared.stat().st_mode)
+    print("  [OK] existing installs opt in to the profile pack; env file modes are kept")
 
 
 def test_no_stdlib_shadowing():
@@ -254,9 +348,37 @@ def run_tests():
         assert "QBITTORRENT_PASS=testpass123" in rendered
         assert "adminadmin" not in rendered
 
+        print("Testing the Release preferences step (languages endpoint, page, validation, rendering)...")
+        status, data = request("/api/release/languages")
+        assert status == 200 and "Hindi" in data["languages"], data
+        for element_id in ("pow-rel-language", "pow-rel-default", "pow-rel-hevc", "pow-rel-av1", "pow-rel-dv",
+                           "pow-rel-seeding", "pow-rel-stuck", "pow-rel-pack", "exp-rel-language"):
+            assert f'id="{element_id}"' in html, f"wizard page is missing #{element_id}"
+        assert "media_second_language" in js and "/api/release/languages" in js
+        try:
+            request("/api/deploy", dict(deploy_payload, media_default_profile="family", media_second_language=""))
+            raise AssertionError("expected HTTP 400 for 1080p Family without a language")
+        except urllib.error.HTTPError as e:
+            assert e.code == 400, e.code
+            body = json.loads(e.read().decode())
+            assert body["errors"] and body["errors"][0]["service"] == "media", body
+        status, deploy_res = request("/api/deploy", dict(deploy_payload, media_profiles=True, media_second_language="Hindi",
+                                                          media_default_profile="family", media_codecs=["hevc", "av1"],
+                                                          media_seeding="off", media_stuck_downloads="replace"))
+        assert status == 200 and deploy_res["success"] is True, deploy_res.get("errors")
+        rendered = preview_env.read_text(encoding="utf-8")
+        for line in ("MEDIA_PROFILES=on", "MEDIA_SECOND_LANGUAGE=Hindi", "MEDIA_DEFAULT_PROFILE=family",
+                     "MEDIA_CODECS=hevc,av1", "MEDIA_SEEDING=off", "MEDIA_STUCK_DOWNLOADS=replace"):
+            assert line in rendered.splitlines(), f"{line} missing from the rendered mediaserver.env"
+        assert any("release profile pack" in line for line in deploy_res["logs"]), "dry run should say it would apply the pack"
+        assert any("'1080p Family' as the default profile" in line for line in deploy_res["logs"])
+
         test_exit_waits_for_netplan_confirm()
+        test_release_preferences()
+        test_schema_migrator_upgrade_default()
         test_photos_image_override()
         test_photo_external_mount()
+        test_tv_config_render()
         test_no_stdlib_shadowing()
         test_sudoers_template_sudo_rs()
 

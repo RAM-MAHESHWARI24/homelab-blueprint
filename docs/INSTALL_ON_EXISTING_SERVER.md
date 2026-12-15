@@ -11,7 +11,8 @@ This runbook moves a server that runs an older, hand-made setup onto the v2 inst
 | Dashboard | `serverff-control-hub.service`, user `server_ff`, sudo `NOPASSWD: ALL` | `control-hub.service`, user `homelab`, exact-argument sudoers |
 | Photos | Compose project in `/opt/immich` | `apps/noodle-gallery`, env in `/etc/homelab/noodle-gallery.env` |
 | TV updater | Cron as `server_ff` | `/etc/cron.d/tv-autoupdater` as `homelab` |
-| Recyclarr, webhook listener | `server_ff` crontab | Unchanged unless you move them |
+| Recyclarr | `server_ff` crontab | Replaced by the release profile pack: remove the line, then run `profiles migrate` ([guide](MEDIA_RELEASE_PROFILES.md#moving-from-recyclarr)) |
+| Webhook listener | `server_ff` crontab | Unchanged unless you move it |
 | Config | `.env` files in the checkout | `/etc/homelab/` |
 | App data | Various | `/srv/homelab/appdata/` |
 
@@ -91,7 +92,7 @@ sudo systemctl disable --now serverff-control-hub.service
 sudo crontab -l -u server_ff > /root/pre-v2/server_ff.crontab
 ```
 
-Remove the TV updater line from the `server_ff` crontab. Keep the Recyclarr and webhook lines if you still want them.
+Remove the TV updater line from the `server_ff` crontab. Remove the Recyclarr line too, or it re-applies its profiles every morning and fights the profile pack; keep it only if you set `MEDIA_PROFILES=off` and stay with Recyclarr. Keep the webhook line if you still want it.
 
 Stop any old Arr containers that publish the same ports (8080, 9696, 7878, 8989, 6767, 8096, 5055).
 
@@ -135,3 +136,27 @@ Keep `/opt/immich` and `/root/pre-v2` for a few weeks.
 3. `cd /opt/immich && docker compose up -d`.
 4. Restore the old sudoers file and `sudo systemctl enable --now serverff-control-hub.service`.
 5. `sudo crontab -u server_ff /root/pre-v2/server_ff.crontab`.
+
+## Upgrading or syncing an existing v2 server
+
+On an already-installed v2 server under `/opt/homelab-blueprint`:
+
+1. **Update application code:** Use Control Hub's **Update Centre -> Self-Update Blueprint** (pick **Blueprint channel: Develop** to follow develop commits whose GitHub Actions checks passed instead of release tags), or pull on the host directly:
+
+   ```bash
+   sudo git -C /opt/homelab-blueprint pull --ff-only origin develop   # or checkout a release tag such as v2.2.0
+   sudo systemctl restart control-hub.service
+   ```
+
+2. **Sync newly added host helpers, cron jobs, timers, and `.env` keys:** `git pull` updates files inside `/opt/homelab-blueprint`, while host-installed files (`/usr/local/sbin/homelab-*` helpers like `homelab-update`, `homelab-storage-ops`, `homelab-config-apply`; systemd units/timers like `homelab-storage-sizes.timer`; sudoers rules; and `/etc/cron.d/*` jobs like `mediaserver-autoimport`) are rendered by Setup. After checking diffs cleanly, check `.env` schema updates and re-apply headless setup using the saved profile:
+
+   ```bash
+   cd /opt/homelab-blueprint
+   sudo ./setup.sh --migrate --check
+   sudo ./setup.sh --migrate
+   sudo ./setup.sh --headless --config /etc/homelab/config.json --dry-run
+   # Once satisfied with the dry-run preview:
+   sudo ./setup.sh --headless --config /etc/homelab/config.json
+   ```
+
+3. **Remove legacy pre-v2.1 untracked directories (if upgrading from v2.0):** If `/opt/homelab-blueprint/apps/tv-updater` still exists alongside `apps/tv-autoupdater` as an untracked directory, remove or archive it once `tv-autoupdater` is confirmed active so `testing/test_module_contract.py` stays clean.

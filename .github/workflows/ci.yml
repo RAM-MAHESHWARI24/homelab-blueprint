@@ -156,6 +156,14 @@ jobs:
         run: |
           python testing/test_backup_remote_helper.py
 
+      - name: Release profile helpers (config apply and profile check/apply, behind sudo)
+        run: |
+          python testing/test_release_profile_helpers.py
+
+      - name: Storage helper media recycle bin (verified-only delete, behind sudo)
+        run: |
+          python testing/test_storage_ops_recycle.py
+
   docker-compose-validation:
     name: Docker Compose & Multi-Arch Verification
     runs-on: ubuntu-latest

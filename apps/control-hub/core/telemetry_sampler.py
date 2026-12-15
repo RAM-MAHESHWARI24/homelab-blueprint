@@ -8,6 +8,7 @@ block devices, or idle/streaming claims.
 
 from __future__ import annotations
 
+import html
 import os
 import platform
 import shutil
@@ -27,8 +28,11 @@ from config import (
     QBITTORRENT_PASS,
     QBITTORRENT_URL,
     QBITTORRENT_USER,
+    STORAGE_HISTORY_FILE,
 )
+from core import smb_activity
 from core.metrics_history import record_sample as record_history_sample
+from core.storage_sizes import record_storage_sample
 
 VIRTUAL_NIC_PREFIXES = (
     "docker",
@@ -439,6 +443,7 @@ telemetry_state = {
         "collective_up_mbs": 0.0,
         "collective_total_mbs": 0.0,
         "active_count": 0,
+        "stalled_count": 0,
         "paused_count": 0,
         "all_paused": False,
         "total_count": 0,
@@ -474,6 +479,8 @@ telemetry_state = {
             "name": f"OS Root (/ - {DETECTED_ROOT_DEV})" if DETECTED_ROOT_DEV else "OS Root (/)",
         },
         "smb_clients": [],
+        "smb_now_playing": [],
+        "smb_open_files_supported": False,
         "jellyfin_streams": [],
     },
     "cpu": {
@@ -539,31 +546,17 @@ def format_eta(seconds, state):
     return f"{hours}h {mins}m"
 
 
-def get_smb_sessions():
-    """Parses active Samba share connections via smbstatus."""
-    sessions = []
+def get_smb_activity():
+    """Samba share connections and open video files (now playing on the TVs)."""
     try:
-        proc = subprocess.run(
-            ["sudo", "-n", "/usr/bin/smbstatus", "-S"],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            text=True,
-            timeout=1.5,
-        )
-        for line in proc.stdout.splitlines():
-            stripped = line.strip()
-            if not stripped or stripped.startswith(("Service", "---", "Samba", "PID")):
-                continue
-            parts = stripped.split()
-            if len(parts) >= 3 and parts[1].isdigit() and parts[0] != "IPC$":
-                sessions.append({
-                    "share": parts[0],
-                    "ip": parts[2],
-                    "connected_at": " ".join(parts[3:7]) if len(parts) >= 7 else "Connected",
-                })
+        return smb_activity.sample()
     except Exception:
-        pass
-    return sessions
+        return {"open_files_supported": False, "clients": [], "now_playing": []}
+
+
+def get_smb_sessions():
+    """Active Samba share connections (kept for callers that only need the list)."""
+    return get_smb_activity()["clients"]
 
 
 def get_jellyfin_streams():
@@ -705,27 +698,44 @@ def _poll_qbittorrent():
                     t_state_l = t_state.lower()
                     t_prog = t.get("progress", 0)
 
+                    # Count by health: a stalled or metadata-stuck torrent is not "active".
                     if "paused" in t_state_l or "stopped" in t_state_l:
                         paused_count += 1
-                    elif "dl" in t_state_l or "download" in t_state_l or t_dl > 0:
+                        health = "paused"
+                    elif t_prog >= 1 or t_state_l.endswith("up"):
+                        health = "seeding"
+                    elif t_dl > 0:
                         active_dl_count += 1
+                        health = "moving"
+                    elif t_state_l == "queueddl":
+                        health = "queued"
+                    elif "checking" in t_state_l:
+                        health = "checking"
+                    else:
+                        health = "stalled"  # stalledDL, metaDL, or downloading at 0 B/s
 
                     size_b = t.get("size", 0)
                     comp_b = t.get("completed", 0)
                     torrent_items.append({
-                        "name": t.get("name", "Unknown"),
+                        "name": html.unescape(t.get("name", "Unknown")),
                         "hash": t.get("hash", ""),
                         "state": t_state,
+                        "health": health,
                         "category": t.get("category", "General"),
                         "priority": int(t.get("priority") or 0),
                         "progress": round(t_prog * 100, 1),
                         "dl_mbps": round((t_dl * 8) / 1_000_000.0, 2),
                         "up_mbps": round((t_up * 8) / 1_000_000.0, 2),
-                        "dl_mbs": round(t_dl / 1_048_576.0, 2),
-                        "up_mbs": round(t_up / 1_048_576.0, 2),
-                        "size_gb": round(size_b / (1024**3), 2),
-                        "completed_gb": round(comp_b / (1024**3), 2),
+                        "dl_mbs": round(t_dl / 1_000_000.0, 2),
+                        "up_mbs": round(t_up / 1_000_000.0, 2),
+                        "size_gb": round(size_b / 1e9, 2),
+                        "completed_gb": round(comp_b / 1e9, 2),
                         "eta": format_eta(t.get("eta", 0), t_state),
+                        # Swarm, for the unified media queue (plan section 9.2).
+                        "seeds": int(t.get("num_seeds") or 0),
+                        "peers": int(t.get("num_leechs") or 0),
+                        "availability": round(float(t.get("availability") or 0), 3),
+                        "last_activity": int(t.get("last_activity") or 0),
                     })
         elif resp.status_code in (401, 403):
             status = "auth_failed"
@@ -759,6 +769,8 @@ def telemetry_worker():
     prev_time = time.time()
     last_slow_poll = 0.0
     smb_clients = []
+    smb_now_playing = []
+    smb_open_files_supported = False
     jellyfin_streams = []
 
     # Initial CPU counters
@@ -774,6 +786,7 @@ def telemetry_worker():
 
     watched_devs = {d for d in (DETECTED_DATA_DEV, DETECTED_ROOT_DEV) if d}
     prev_sectors = _read_disk_sectors(watched_devs)
+    last_storage_sample_ts = 0.0
 
     while True:
         try:
@@ -794,8 +807,8 @@ def telemetry_worker():
 
             rx_mbps = (rx_rate * 8) / 1_000_000.0
             tx_mbps = (tx_rate * 8) / 1_000_000.0
-            rx_mbs = rx_rate / 1_048_576.0
-            tx_mbs = tx_rate / 1_048_576.0
+            rx_mbs = rx_rate / 1_000_000.0
+            tx_mbs = tx_rate / 1_000_000.0
             total_lan_mbps = rx_mbps + tx_mbps
             link_speed, nic_duplex, nic_spec_text = get_nic_link_info(active_iface)
             lan_gauge_pct = (
@@ -837,8 +850,8 @@ def telemetry_worker():
 
             dl_mbps = (dl_speed * 8) / 1_000_000.0
             up_mbps = (up_speed * 8) / 1_000_000.0
-            dl_mbs = dl_speed / 1_048_576.0
-            up_mbs = up_speed / 1_048_576.0
+            dl_mbs = dl_speed / 1_000_000.0
+            up_mbs = up_speed / 1_000_000.0
             total_wan_mbps = dl_mbps + up_mbps
             total_wan_mbs = dl_mbs + up_mbs
 
@@ -852,8 +865,8 @@ def telemetry_worker():
                     rates[dev] = (
                         round((dr * 512 * 8) / (dt * 1_000_000.0), 2),
                         round((dw * 512 * 8) / (dt * 1_000_000.0), 2),
-                        round((dr * 512) / (dt * 1_048_576.0), 2),
-                        round((dw * 512) / (dt * 1_048_576.0), 2),
+                        round((dr * 512) / (dt * 1_000_000.0), 2),
+                        round((dw * 512) / (dt * 1_000_000.0), 2),
                     )
                 else:
                     rates[dev] = (0.0, 0.0, 0.0, 0.0)
@@ -916,7 +929,10 @@ def telemetry_worker():
 
             # 5. Sample SMB and Jellyfin every 15 seconds (monotonic delta, avoids sudo PAM log spam)
             if now - last_slow_poll >= 15.0:
-                smb_clients = get_smb_sessions()
+                smb = get_smb_activity()
+                smb_clients = smb["clients"]
+                smb_now_playing = smb["now_playing"]
+                smb_open_files_supported = bool(smb.get("open_files_supported"))
                 jellyfin_streams = get_jellyfin_streams()
                 last_slow_poll = now
 
@@ -965,6 +981,7 @@ def telemetry_worker():
                     "collective_up_mbs": round(up_mbs, 2),
                     "collective_total_mbs": round(total_wan_mbs, 2),
                     "active_count": active_dl_count,
+                    "stalled_count": sum(1 for i in torrent_items if i.get("health") == "stalled"),
                     "paused_count": paused_count,
                     "all_paused": all_paused,
                     "total_count": active_torrents_count,
@@ -1000,6 +1017,8 @@ def telemetry_worker():
                         "name": f"OS Root (/ - {DETECTED_ROOT_DEV})" if DETECTED_ROOT_DEV else "OS Root (/)",
                     },
                     "smb_clients": smb_clients,
+                    "smb_now_playing": smb_now_playing,
+                    "smb_open_files_supported": smb_open_files_supported,
                     "jellyfin_streams": jellyfin_streams,
                 }
                 telemetry_state["cpu"] = {
@@ -1027,7 +1046,7 @@ def telemetry_worker():
                 pool_used_gb = None
                 if DETECTED_DATA_MOUNT and os.path.exists(DETECTED_DATA_MOUNT):
                     du = shutil.disk_usage(DETECTED_DATA_MOUNT)
-                    pool_used_gb = du.used / (1024 ** 3)
+                    pool_used_gb = du.used / 1e9
                 record_history_sample({
                     "cpu_pct": cpu_usage_pct,
                     "cpu_temp_c": cpu_temp,
@@ -1036,6 +1055,13 @@ def telemetry_worker():
                     "disk_io_mbs": collective_storage_mbs,
                     "pool_used_gb": pool_used_gb,
                 }, now_ts=now)
+                if now - last_storage_sample_ts >= 21600.0:
+                    last_storage_sample_ts = now
+                    root_du = shutil.disk_usage("/")
+                    record_storage_sample(STORAGE_HISTORY_FILE, "/", root_du.used, root_du.total, now_ts=now)
+                    if DETECTED_DATA_MOUNT and os.path.exists(DETECTED_DATA_MOUNT):
+                        data_du = shutil.disk_usage(DETECTED_DATA_MOUNT)
+                        record_storage_sample(STORAGE_HISTORY_FILE, DETECTED_DATA_MOUNT, data_du.used, data_du.total, now_ts=now)
             except Exception:
                 pass
 

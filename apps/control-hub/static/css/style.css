@@ -1692,6 +1692,79 @@ button:disabled {
   color: var(--color-cool);
 }
 
+.activity-tag.is-warn,
+.activity-tag.feed-downloading {
+  background: var(--color-accent-soft);
+  color: var(--text-primary);
+}
+
+.activity-tag.is-bad,
+.activity-tag.feed-failed {
+  background: var(--color-bad-soft);
+  color: var(--text-primary);
+}
+
+.activity-tag.feed-imported {
+  background: var(--color-ok-soft);
+  color: var(--text-primary);
+}
+
+/* Media activity feed (plan section 9.6) */
+.activity-feed-title {
+  margin: var(--space-md) 0 var(--space-xs);
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.activity-feed {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.activity-feed-item {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-sm);
+  padding: var(--space-xs) 0;
+  border-bottom: var(--rule-hair) solid var(--color-rule);
+  font-size: 0.86rem;
+}
+
+.activity-feed-item:last-child {
+  border-bottom: 0;
+}
+
+.activity-feed-item .activity-tag {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.activity-feed-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.activity-feed-title-text {
+  overflow-wrap: anywhere;
+}
+
+.activity-feed-meta {
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.activity-feed-when {
+  flex: 0 0 auto;
+  font-size: 0.76rem;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
 /* Console Audit Trail Spine */
 .audit-trail-list {
   list-style: none;
@@ -2069,6 +2142,210 @@ td.ledger-cell-group {
   margin-top: var(--space-xs);
 }
 
+/* Unified media queue: the app's view of a torrent (media pipeline plan 9.2) */
+.torrent-media-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+  font-size: 0.8rem;
+}
+
+.torrent-media-title {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.btn-doc-link {
+  text-decoration: none;
+}
+
+/* Download Doctor card */
+.doctor-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  padding: var(--space-md) var(--space-lg);
+  background: var(--color-paper-2);   /* .panels paints the rule colour between its children */
+}
+
+.doctor-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  gap: var(--space-sm);
+  margin: 0;
+}
+
+.doctor-stats div {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3xs);
+}
+
+.doctor-stats dt {
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
+.doctor-stats dd {
+  margin: 0;
+  font-size: 1.1rem;
+  font-weight: 600;
+}
+
+.doctor-subhead {
+  margin: var(--space-xs) 0 0;
+  font-size: 0.9rem;
+}
+
+.doctor-note {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+}
+
+/* Library insights card (media pipeline plan 9.4) */
+.insight-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-xs) var(--space-sm);
+  padding: var(--space-xs) 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.insight-row:last-child {
+  border-bottom: 0;
+}
+
+.insight-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3xs);
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+
+.insight-title {
+  font-weight: 600;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.insight-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+}
+
+.btn-insight {
+  min-height: 44px;
+}
+
+/* Choose a better copy: the ranked candidates open under their row, full width */
+.better-copy {
+  flex: 1 1 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-xs);
+  padding: var(--space-xs) 0 var(--space-xs) var(--space-sm);
+  border-left: 2px solid var(--color-rule);
+}
+
+.better-copy > ol {
+  align-self: stretch;
+}
+
+.better-state.is-failed {
+  color: var(--danger-text);
+}
+
+.better-state.is-done {
+  color: var(--success-text);
+}
+
+/* Release profiles card (media pipeline plan 9.3) */
+.profiles-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
+.profiles-detail summary,
+.profiles-details > summary,
+.recycle-titles > summary {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.profiles-detail ul {
+  margin: var(--space-3xs) 0 0;
+  padding-left: var(--space-lg);
+  font-size: 0.8rem;
+}
+
+.profiles-prefs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr));
+  gap: var(--space-sm);
+  margin-top: var(--space-xs);
+}
+
+.profiles-codecs {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3xs);
+}
+
+.profiles-codecs label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-height: 32px;
+}
+
+.profiles-prefs-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+.profiles-title-search {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  margin: var(--space-xs) 0;
+}
+
+.profiles-title-search .form-input {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+
+.profiles-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+}
+
 #btn-torrent-alt-speed[aria-pressed="true"] {
   border-color: var(--color-accent);
   color: var(--color-accent);
@@ -2092,6 +2369,31 @@ td.ledger-cell-group {
 #btn-updates-auto-patch[aria-pressed="true"] {
   border-color: var(--color-accent);
   color: var(--color-accent);
+}
+
+.updates-channel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs) var(--space-sm);
+  padding: var(--space-xs) var(--space-lg);
+  background: var(--color-paper-2);
+}
+
+.updates-channel-label {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.updates-channel .pill-btn[aria-pressed="true"] {
+  background: var(--accent-solid);
+  color: var(--accent-ink);
+}
+
+.updates-channel-note {
+  color: var(--text-secondary);
+  font-size: 0.84rem;
+  overflow-wrap: anywhere;
 }
 
 /* ==========================================================================
@@ -3101,6 +3403,11 @@ td.ledger-cell-group {
   color: var(--info-text);
 }
 
+.client-type-tag.playing {
+  background: var(--success-bg);
+  color: var(--success-text);
+}
+
 .client-status-txt {
   font-size: 0.8rem;
   color: var(--text-secondary);
@@ -3114,6 +3421,10 @@ td.ledger-cell-group {
   height: 7px;
   border-radius: 50%;
   background: var(--success-text);
+}
+
+.client-dot.is-idle {
+  background: var(--text-secondary);
 }
 
 /* Network & Speedtest */
@@ -5026,4 +5337,40 @@ select,
 section {
   scroll-margin-top: calc(var(--header-h) + 16px);
   scroll-margin-bottom: calc(var(--mobile-nav-h) + 20px);
+}
+
+/* Request tracker and cleanup (plan section 9.7) */
+.request-stage {
+  margin-left: var(--space-xs);
+  white-space: nowrap;
+}
+
+.request-stage.stage-downloading,
+.request-stage.stage-searching,
+.request-stage.stage-waiting {
+  background: var(--color-accent-soft);
+  color: var(--text-primary);
+}
+
+.request-stage.stage-ready,
+.request-stage.stage-partly_ready {
+  background: var(--color-ok-soft);
+  color: var(--text-primary);
+}
+
+.request-stage.stage-failed,
+.request-stage.stage-declined {
+  background: var(--color-bad-soft);
+  color: var(--text-primary);
+}
+
+.request-why {
+  margin-top: var(--space-xs);
+}
+
+.request-reasons {
+  margin: var(--space-3xs) 0 0;
+  padding-left: var(--space-lg);
+  font-size: 0.8rem;
+  color: var(--text-secondary);
 }
