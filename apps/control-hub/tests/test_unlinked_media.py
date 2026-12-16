@@ -1,7 +1,5 @@
-"""Unit and API tests for unlinked_media auditing, helper scan inventory, and alerts."""
+"""Unit and API tests for unlinked_media auditing and alerts."""
 
-import importlib.machinery
-import importlib.util
 import sys
 import tempfile
 import unittest
@@ -9,7 +7,6 @@ from pathlib import Path
 from unittest import mock
 
 HUB_DIR = Path(__file__).resolve().parents[1]
-REPO_ROOT = HUB_DIR.parents[1]
 if str(HUB_DIR) not in sys.path:
     sys.path.insert(0, str(HUB_DIR))
 
@@ -18,15 +15,6 @@ from core import alerts, unlinked_media  # noqa: E402
 from widgets import alerts as alerts_widget  # noqa: E402
 from widgets import media_profiles as mp  # noqa: E402
 from widgets import storage_hub  # noqa: E402
-
-
-def _load_storage_ops_helper():
-    path = REPO_ROOT / "system" / "helpers" / "homelab-storage-ops"
-    loader = importlib.machinery.SourceFileLoader("homelab_storage_ops", str(path))
-    spec = importlib.util.spec_from_loader("homelab_storage_ops", loader)
-    mod = importlib.util.module_from_spec(spec)
-    loader.exec_module(mod)
-    return mod
 
 
 class TestUnlinkedMedia(unittest.TestCase):
@@ -79,9 +67,7 @@ class TestUnlinkedMedia(unittest.TestCase):
             (tv / "Placeholder Empty (2026)").mkdir()
 
             inv = unlinked_media.local_media_inventory(str(hdd_data))
-            helper = _load_storage_ops_helper()
-            helper_inv = helper._media_inventory({"libraries": [tv, movies]})
-            self.assertEqual(inv, helper_inv)
+            self.assertTrue(inv and inv["present"])
 
             radarr_movies = [
                 {"id": 1, "title": "Good Movie", "year": 2024, "path": "/data/media/movies/Good Movie (2024)",

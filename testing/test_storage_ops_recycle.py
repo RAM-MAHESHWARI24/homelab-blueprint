@@ -122,6 +122,16 @@ class TestRecycleBin(unittest.TestCase):
         self.assertIsNone(ops._resolve_paths({})["recycle"])
         self.assertEqual(ops._resolve_paths({"HDD_DATA": "/d", "MEDIA_RECYCLE_DIR": "/r"})["recycle"], Path("/r"))
 
+    def test_media_inventory_reports_folders_videos_and_tmm(self):
+        write(self.media / "movies" / ".deletedByTMM" / "old.nfo", 12)
+        write(self.media / "tv" / "loose.mkv", 25)
+        inv = ops._media_inventory(self.paths)
+        self.assertTrue(inv["present"])
+        self.assertEqual([f["name"] for f in inv["movies"]["folders"]], ["Clayface (2026)"])
+        self.assertEqual(inv["movies"]["tmm_dirs"][0]["rel"], "movies/.deletedByTMM")
+        self.assertEqual(inv["tv"]["loose_videos"], [{"rel": "loose.mkv", "bytes": 25}])
+        self.assertEqual(len(inv["tv"]["folders"][0]["videos"]), 3)
+
 
 if __name__ == "__main__":
     unittest.main()
