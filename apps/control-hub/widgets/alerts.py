@@ -31,7 +31,7 @@ from config import (
     get_tz_abbr,
 )
 from core import alerts, auth, backup_health, storage_sizes
-from widgets import media_activity, media_profiles
+from widgets import media_activity, media_profiles, storage_hub
 from widgets import updates as updates_widget
 
 alerts_bp = Blueprint("alerts", __name__)
@@ -137,6 +137,8 @@ def collect_media(config: dict, state: dict) -> list:
             out += alerts.collect_disk_forecast(config, forecast, HDD_DATA)
         except OSError:
             pass
+    if HDD_DATA and _rule_on(config, "unlinked_media"):
+        out += alerts.collect_unlinked_media(storage_hub.scan_unlinked_media(force=False))
     return out
 
 

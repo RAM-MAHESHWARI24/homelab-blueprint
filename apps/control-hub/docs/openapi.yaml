@@ -1531,15 +1531,26 @@ paths:
 
   /api/storage/overview:
     get:
-      summary: Per-folder storage usage, 30-day fill forecast, cleanup suggestions, and SMART health
+      summary: Per-folder storage usage, 30-day fill forecast, cleanup suggestions, unlinked media, and SMART health
       description: >
         Returns cached per-folder sizes (Movies, TV Shows, Downloads, Photos, Backups, App Data),
         linear fill forecast computed from recorded disk snapshots, safe cleanup candidates,
-        and physical drive SMART telemetry from homelab-storage-ops.
+        unlinked/orphan media findings, and physical drive SMART telemetry from homelab-storage-ops.
       tags: [System]
       responses:
         '200':
           description: Storage analytics overview
+
+  /api/media/unlinked:
+    get:
+      summary: Audit disk media folders against Radarr and Sonarr
+      description: >
+        Cross-checks `/mnt/hdd/data/media/{movies,tv}` against Radarr movies and Sonarr series/episodes
+        to flag folder rename drift, untracked titles, extra bonus video clips, loose videos, and `.deletedByTMM` leftovers.
+      tags: [System]
+      responses:
+        '200':
+          description: Unlinked media audit report
 
   /api/storage/cleanup:
     post:
