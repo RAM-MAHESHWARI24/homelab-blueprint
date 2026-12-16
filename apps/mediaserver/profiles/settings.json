@@ -61,6 +61,19 @@
         "set": "released",
         "why": "tba considers a film available before it is even announced, so it is searched far too early."
       }
+    },
+    "metadata": {
+      "implementation": "XbmcMetadata",
+      "name": "Kodi (XBMC) / Emby",
+      "enable": true,
+      "fields": {
+        "movieMetadata": true,
+        "useMovieNfo": false,
+        "movieMetadataURL": true,
+        "addCollectionName": true,
+        "movieImages": true
+      },
+      "why": "Write local <filename>.nfo, TMDb/IMDb links, posters and fanart inside each movie folder so Kodi and Nova Video Player read local metadata without scraping online."
     }
   },
   "sonarr": {
@@ -103,6 +116,22 @@
         ],
         "why": "Login on the local network too. Clears the 'Allowed Hosts is not configured' warning without a host list that breaks when the server's address changes."
       }
+    },
+    "metadata": {
+      "implementation": "XbmcMetadata",
+      "name": "Kodi (XBMC) / Emby",
+      "enable": true,
+      "fields": {
+        "seriesMetadata": true,
+        "seriesMetadataEpisodeGuide": true,
+        "seriesMetadataUrl": true,
+        "episodeMetadata": true,
+        "episodeImageThumb": true,
+        "seriesImages": true,
+        "seasonImages": true,
+        "episodeImages": true
+      },
+      "why": "Write tvshow.nfo, episode <filename>.nfo, series/season posters and episode thumbs so Kodi and Nova Video Player read local metadata only."
     }
   },
   "prowlarr": {

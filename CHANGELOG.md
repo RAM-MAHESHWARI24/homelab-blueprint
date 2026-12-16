@@ -4,6 +4,10 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Added
+- **Control Hub: unlinked media detector & alert (`unlinked_media`).** `homelab-storage-ops scan` and `apps/control-hub/core/unlinked_media.py` cross-check `/mnt/hdd/data/media/{movies,tv}` against Radarr and Sonarr to detect folder rename drift (`Folder Rename Drift`), untracked title drops, unimported bonus videos/samples (`Extra / Untracked Videos`), loose videos, and `.deletedByTMM/` leftovers. Surfaced via `GET /api/media/unlinked`, `/api/storage/overview` (`unlinked`), a new **Unlinked Media & Library Hygiene** panel under **System → Storage Breakdown**, and the `unlinked_media` alert rule.
+- **Release profile pack: enforce Kodi/Nova metadata (`Kodi (XBMC) / Emby`).** Added `metadata` rules in `apps/mediaserver/profiles/settings.json` and `wire_arr.py` so Radarr and Sonarr automatically stay configured to write `.nfo` metadata, TMDb/TVDb links, posters, fanart, season posters, and episode thumbnails for Kodi and Nova Video Player without external scrapers.
+
 ### Documentation
 - Added [Media Library Linking, Hygiene & Space Optimization Guide](docs/MEDIA_LIBRARY_INTEGRITY.md) (cross-linked from [docs/README.md](docs/README.md), [STORAGE_AND_HARDLINKS.md](docs/STORAGE_AND_HARDLINKS.md), and [SMB_PLAYBACK_WITH_NOVA.md](docs/SMB_PLAYBACK_WITH_NOVA.md)) covering root causes of unlinked/orphaned media folders, non-destructive `*arr` path recovery, space optimization workflows, and single-writer prevention guardrails.
 

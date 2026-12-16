@@ -12,6 +12,8 @@ import os
 import re
 import shutil
 import subprocess
+import threading
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -30,11 +32,17 @@ from config import (
     STORAGE_OPS_HELPER,
     STORAGE_SIZES_CACHE_FILE,
 )
+from core import unlinked_media
 from core.storage_sizes import compute_fill_forecast, get_storage_sizes
+from widgets import media_profiles
 from widgets.current_downloads import _qbit_request
 from widgets.system_vitals import _resolve_data_mount
 
 storage_hub_bp = Blueprint("storage_hub", __name__)
+
+UNLINKED_CACHE_TTL = 900
+_unlinked_lock = threading.Lock()
+_unlinked_cache: Tuple[float, Optional[Dict[str, Any]]] = (0.0, None)
 
 _SIZE_RE = re.compile(r"([\d.]+)\s*(B|kB|KB|KiB|MB|MiB|GB|GiB|TB|TiB)", re.IGNORECASE)
 _QBIT_ROTATED_RE = re.compile(r"^qbittorrent\.log\.bak\d*$")
@@ -228,9 +236,86 @@ def _size_item(size_bytes: int) -> Tuple[float, float]:
     return mb, gb
 
 
-def _build_cleanup_suggestions() -> List[Dict[str, Any]]:
+def scan_unlinked_media(force: bool = False, helper_scan: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Compares media folders/videos on disk against Radarr and Sonarr DB entries (cached 15 min)."""
+    global _unlinked_cache
+    now = time.time()
+    if not force:
+        with _unlinked_lock:
+            cached_at, cached_res = _unlinked_cache
+            if cached_res is not None and (now - cached_at) < UNLINKED_CACHE_TTL:
+                return cached_res
+
+    apps = media_profiles._apps()
+    if not apps or ("radarr" not in apps and "sonarr" not in apps):
+        return {
+            "available": False,
+            "configured": False,
+            "reason": "Radarr and Sonarr not configured",
+            "items": [],
+            "alert_items": [],
+            "count": 0,
+            "total_bytes": 0,
+        }
+
+    scan = helper_scan if isinstance(helper_scan, dict) else _run_storage_helper("scan", timeout=30)
+    inventory = scan.get("media") if isinstance(scan, dict) and isinstance(scan.get("media"), dict) else None
+    if inventory is None:
+        inventory = unlinked_media.local_media_inventory(HDD_DATA)
+    if not isinstance(inventory, dict) or not inventory.get("present"):
+        return {
+            "available": False,
+            "configured": True,
+            "reason": "Media library directories not reachable",
+            "items": [],
+            "alert_items": [],
+            "count": 0,
+            "total_bytes": 0,
+        }
+
+    radarr_movies = None
+    if "radarr" in apps:
+        radarr_movies = media_profiles._arr("radarr", "GET", "/api/v3/movie", timeout=15)
+        if not isinstance(radarr_movies, list):
+            radarr_movies = None
+
+    sonarr_series = None
+    sonarr_epfiles: Dict[int, List[Dict[str, Any]]] = {}
+    if "sonarr" in apps:
+        raw_series = media_profiles._arr("sonarr", "GET", "/api/v3/series", timeout=15)
+        if isinstance(raw_series, list):
+            sonarr_series = raw_series
+            for s in raw_series:
+                sid = s.get("id")
+                ep_cnt = int((s.get("statistics") or {}).get("episodeFileCount") or 0)
+                if sid is not None and ep_cnt > 0:
+                    efs = media_profiles._arr("sonarr", "GET", "/api/v3/episodefile", params={"seriesId": sid}, timeout=15)
+                    if isinstance(efs, list):
+                        sonarr_epfiles[int(sid)] = efs
+
+    if radarr_movies is None and sonarr_series is None:
+        return {
+            "available": False,
+            "configured": True,
+            "reason": "Radarr and Sonarr temporarily unreachable",
+            "items": [],
+            "alert_items": [],
+            "count": 0,
+            "total_bytes": 0,
+        }
+
+    report = unlinked_media.analyze_unlinked(inventory, radarr_movies, sonarr_series, sonarr_epfiles)
+    report["configured"] = True
+    report["checked_at"] = int(now)
+    with _unlinked_lock:
+        _unlinked_cache = (now, report)
+    return report
+
+
+def _build_cleanup_suggestions(helper_scan: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
     items: List[Dict[str, Any]] = []
-    helper_scan = _run_storage_helper("scan", timeout=30)   # the recycle bin check walks two folders
+    if helper_scan is None:
+        helper_scan = _run_storage_helper("scan", timeout=30)   # the recycle bin check walks two folders
 
     # 1. Finished / seeded torrents
     torrents, qbt_err = _eligible_finished_torrents()
@@ -397,6 +482,8 @@ def get_storage_overview():
         "ssd": compute_fill_forecast(STORAGE_HISTORY_FILE, "/", ssd_used_b, ssd_total_b),
     }
 
+    helper_scan = _run_storage_helper("scan", timeout=30)
+    unlinked = scan_unlinked_media(force=force, helper_scan=helper_scan)
     return jsonify({
         "folders": {
             "measured": bool(sizes.get("measured")),
@@ -415,9 +502,17 @@ def get_storage_overview():
             ],
         },
         "forecasts": forecasts,
-        "cleanup": _build_cleanup_suggestions(),
+        "cleanup": _build_cleanup_suggestions(helper_scan=helper_scan),
+        "unlinked": unlinked,
         "smart": _probe_smart_health(),
     })
+
+
+@storage_hub_bp.route("/api/media/unlinked", methods=["GET"])
+def get_media_unlinked():
+    """Returns unlinked/orphan media folders and untracked extra video files on disk."""
+    force = request.args.get("refresh", "0").lower() in ("1", "true", "yes")
+    return jsonify(scan_unlinked_media(force=force))
 
 
 @storage_hub_bp.route("/api/storage/cleanup", methods=["POST"])

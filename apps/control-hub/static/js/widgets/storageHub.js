@@ -19,6 +19,8 @@ const smartBadge = $("storage-smart-badge");
 const smartTbody = $("storage-smart-tbody");
 const cleanupTotalEl = $("storage-cleanup-total");
 const cleanupTbody = $("storage-cleanup-tbody");
+const unlinkedTotalEl = $("storage-unlinked-total");
+const unlinkedTbody = $("storage-unlinked-tbody");
 
 function formatGbSize(gb) {
   if (typeof gb !== "number" || Number.isNaN(gb)) return "Unavailable";
@@ -211,6 +213,45 @@ function renderCleanup(items) {
   }).join("");
 }
 
+function renderUnlinkedMedia(unlinked) {
+  if (!unlinkedTotalEl || !unlinkedTbody) return;
+  if (!unlinked || !unlinked.available) {
+    unlinkedTotalEl.textContent = (unlinked && unlinked.reason) ? unlinked.reason : "Unavailable";
+    unlinkedTbody.innerHTML = `<tr><td colspan="3" class="text-muted">${escapeHtml((unlinked && unlinked.reason) || "Unable to inspect media library links.")}</td></tr>`;
+    return;
+  }
+  const rows = Array.isArray(unlinked.items) ? unlinked.items : [];
+  if (!rows.length) {
+    unlinkedTotalEl.textContent = "All disk media folders linked";
+    unlinkedTbody.innerHTML = `<tr><td colspan="3" class="text-muted">Zero unlinked folders, orphan extras, or external renamer leftovers detected.</td></tr>`;
+    return;
+  }
+  const totalTxt = formatBytesHuman(Number(unlinked.total_bytes) || 0);
+  unlinkedTotalEl.textContent = `${rows.length} item(s) · ${totalTxt}`;
+  unlinkedTbody.innerHTML = rows.map((item) => {
+    const files = Array.isArray(item.files) ? item.files : [];
+    const filesHtml = files.length
+      ? `<details class="recycle-titles"><summary>Files (${files.length})</summary><ul>${files.map((f) => `<li class="font-mono">${escapeHtml(f)}</li>`).join("")}</ul></details>`
+      : "";
+    const badgeCls = item.kind === "folder_drift" || item.kind === "tmm_leftover"
+      ? "badge-status-warn"
+      : (item.kind === "extra_video" ? "badge-info" : "badge-neutral");
+    const vidNote = item.video_count ? `${item.video_count} video(s)` : `${item.file_count || 0} file(s)`;
+    return `
+      <tr class="service-row">
+        <td>
+          <strong>${escapeHtml(item.title || "")}</strong>
+          <span class="text-muted"> · ${escapeHtml(item.library || "")}</span>
+          <div class="text-muted">${escapeHtml(item.hint || "")}</div>
+          ${filesHtml}
+        </td>
+        <td><span class="badge ${badgeCls}">${escapeHtml(item.category || "Unlinked")}</span></td>
+        <td class="num-col font-mono">${escapeHtml(formatBytesHuman(Number(item.bytes) || 0))}<div class="text-muted">${escapeHtml(vidNote)}</div></td>
+      </tr>
+    `;
+  }).join("");
+}
+
 export async function fetchStorageOverview(force = false) {
   try {
     const url = force ? `${ENDPOINTS.storageOverview}?refresh=true` : ENDPOINTS.storageOverview;
@@ -222,6 +263,7 @@ export async function fetchStorageOverview(force = false) {
     renderFolders(data.folders);
     renderSmart(data.smart);
     renderCleanup(data.cleanup);
+    renderUnlinkedMedia(data.unlinked);
 
     const totalReclaim = (data.cleanup || []).reduce((acc, row) => acc + (Number(row.size_bytes) || 0), 0);
     const diskCount = (data.smart?.disks || []).length;

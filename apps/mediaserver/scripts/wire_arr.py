@@ -961,6 +961,7 @@ class PackRunner:
         actions += self._plan_blackhole(app, arr, cfg.get("downloadclient"))
         actions += self._plan_availability(app, arr, cfg.get("movie"))
         actions += self._plan_login_required(app, arr, cfg.get("config/host"))
+        actions += self._plan_metadata(app, arr, cfg.get("metadata"))
         delay = cfg.get("delayprofile")
         if delay:
             profiles = self._get_list(arr, "delayprofile") or []
@@ -990,6 +991,37 @@ class PackRunner:
                                       run=lambda a=arr, p=payload: self._ok(*a.put(f"downloadclient/{p['id']}?forceSave=true", p)),
                                       required=False))
         return actions
+
+    def _plan_metadata(self, app: str, arr: "Arr", rule: Optional[Dict[str, Any]]) -> List[Action]:
+        """Keep Kodi (XBMC) / Emby metadata enabled so Radarr/Sonarr own .nfo files and artwork."""
+        if not rule:
+            return []
+        st, consumers = arr.get("metadata")
+        if st != 200 or not isinstance(consumers, list):
+            return []
+        impl = rule.get("implementation") or "XbmcMetadata"
+        cur = next((c for c in consumers if c.get("implementation") == impl), None)
+        if not isinstance(cur, dict):
+            return []
+        want_enable = bool(rule.get("enable", True))
+        want_fields = dict(rule.get("fields") or {})
+        diffs: List[str] = []
+        if bool(cur.get("enable")) != want_enable:
+            diffs.append(f"enable: {bool(cur.get('enable'))} -> {want_enable}")
+        new_fields = []
+        for field in cur.get("fields") or []:
+            if isinstance(field, dict) and field.get("name") in want_fields:
+                target_val = want_fields[field["name"]]
+                if field.get("value") != target_val:
+                    diffs.append(f"{field['name']}: {field.get('value')} -> {target_val}")
+                    field = dict(field, value=target_val)
+            new_fields.append(field)
+        if not diffs:
+            return []
+        payload = dict(cur, enable=want_enable, fields=new_fields)
+        label = rule.get("name") or impl
+        return [Action(app, f"Kodi/Nova metadata ({label}): local .nfo and artwork", diffs,
+                       run=lambda a=arr, p=payload: self._ok(*a.put(f"metadata/{p['id']}", p)), required=False)]
 
     def _plan_availability(self, app: str, arr: "Arr", rule: Optional[Dict[str, Any]]) -> List[Action]:
         """D12: Radarr films whose minimum availability is `tba` wait for the release instead."""

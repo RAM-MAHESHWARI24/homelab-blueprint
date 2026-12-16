@@ -71,6 +71,7 @@ DEFAULT_CONFIG: Dict = {
         "library_language_mismatch": {"enabled": True},
         "library_tv_incompatible": {"enabled": True},
         "disk_forecast": {"enabled": True, "days": 30},
+        "unlinked_media": {"enabled": True},
     },
     "quiet_hours": {"enabled": True, "start": "23:00", "end": "07:00"},
     "daily_summary": {"enabled": False, "time": "08:00"},
@@ -98,6 +99,7 @@ RULE_INFO = {
     "library_language_mismatch": ("New import has neither the original language nor the second language", "info"),
     "library_tv_incompatible": ("New import in AV1 or Dolby Vision without HDR fallback", "info"),
     "disk_forecast": ("Media disk projected to fill up soon", "warning"),
+    "unlinked_media": ("Media files unlinked from Radarr or Sonarr", "warning"),
 }
 
 
@@ -726,6 +728,39 @@ def collect_disk_forecast(config: Dict, forecast: Optional[Dict], mount: str) ->
     return [Condition(f"disk_forecast:{mount}", "disk_forecast", RULE_INFO["disk_forecast"][1], f"Disk projected full: {mount}",
                       f"{mount} grows about {daily:.1f} GB a day (last {forecast.get('window_days')} days) and is full in "
                       f"about {float(left):.0f} days. The Download Doctor's space report and compact replacement free space.")]
+
+
+def collect_unlinked_media(report: Optional[Dict]) -> List[Condition]:
+    """Files or folders on /mnt/hdd/data/media missing from Radarr/Sonarr DB links."""
+    if not isinstance(report, dict) or not report.get("available"):
+        return []
+    alert_items = report.get("alert_items") or []
+    if not alert_items:
+        return []
+    sev = RULE_INFO["unlinked_media"][1]
+    out: List[Condition] = []
+    for item in alert_items[:8]:
+        sz_b = int(item.get("bytes") or 0)
+        size_txt = f"{sz_b / 1e9:.2f} GB" if sz_b >= 1e9 else f"{sz_b / 1e6:.1f} MB"
+        vids = int(item.get("video_count") or 0)
+        detail = f"{item.get('library')}: {size_txt}" + (f" ({vids} video(s))" if vids else "")
+        out.append(Condition(
+            f"unlinked_media:{item['key']}",
+            "unlinked_media",
+            sev,
+            f"{item['category']}: {item['title']}",
+            f"{detail}. {item['hint']}",
+        ))
+    if len(alert_items) > 8:
+        extra_cnt = len(alert_items) - 8
+        out.append(Condition(
+            "unlinked_media:overflow",
+            "unlinked_media",
+            sev,
+            f"{extra_cnt} more unlinked media item(s)",
+            "Check System -> Storage Breakdown -> Unlinked Media for the complete list.",
+        ))
+    return out
 
 
 def read_cpu_temp() -> Optional[float]:

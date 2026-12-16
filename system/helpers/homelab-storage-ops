@@ -37,6 +37,7 @@ VIDEO_EXT = {".mkv", ".mp4", ".avi", ".m4v", ".ts", ".mov", ".wmv", ".mpg", ".mp
 _EPISODE_RE = re.compile(r"S(\d{1,2})E(\d{2,3})", re.IGNORECASE)
 _YEAR_RE = re.compile(r"\s*\(\d{4}\)\s*$")
 RECYCLE_TITLES_SHOWN = 200
+SKIP_MEDIA_DIRS = {".recycle", "_manual_cleanup"}
 
 
 def _load_env() -> Dict[str, str]:
@@ -364,6 +365,80 @@ def _clean_recycle_verified(paths: Dict[str, Any]) -> Dict[str, Any]:
                        + (f" Kept {kept} title(s) without a replacement in the library." if kept else "")}
 
 
+def _media_inventory(paths: Dict[str, Any]) -> Dict[str, Any]:
+    """Walks media library roots and summarizes top-level folders, video files, and TMM markers."""
+    libs = [Path(p) for p in (paths.get("libraries") or []) if p]
+    present = any(lib.is_dir() for lib in libs)
+    out: Dict[str, Any] = {"present": present, "movies": {"folders": [], "tmm_dirs": [], "loose_videos": []},
+                           "tv": {"folders": [], "tmm_dirs": [], "loose_videos": []}}
+    if not present:
+        return out
+    for lib in libs:
+        if not lib.is_dir():
+            continue
+        bucket = "movies" if lib.name.lower() == "movies" else "tv"
+        target = out[bucket]
+        try:
+            with os.scandir(lib) as it:
+                entries = list(it)
+        except OSError:
+            continue
+        for entry in entries:
+            name = entry.name
+            if name in SKIP_MEDIA_DIRS:
+                continue
+            if name == ".deletedByTMM" and entry.is_dir(follow_symlinks=False):
+                sz = files = 0
+                for root, _dirs, fns in os.walk(entry.path, followlinks=False):
+                    for fn in fns:
+                        try:
+                            sz += (Path(root) / fn).lstat().st_size
+                            files += 1
+                        except OSError:
+                            pass
+                target["tmm_dirs"].append({"rel": f"{bucket}/{name}", "bytes": sz, "files": files})
+                continue
+            if name.startswith("."):
+                continue
+            if entry.is_file(follow_symlinks=False):
+                if Path(name).suffix.lower() in VIDEO_EXT:
+                    try:
+                        target["loose_videos"].append({"rel": name, "bytes": entry.stat(follow_symlinks=False).st_size})
+                    except OSError:
+                        pass
+                continue
+            if not entry.is_dir(follow_symlinks=False):
+                continue
+            seen_inodes = set()
+            total_bytes = file_count = 0
+            videos: List[Dict[str, Any]] = []
+            base = Path(entry.path)
+            for root, _dirs, fns in os.walk(base, followlinks=False):
+                rp = Path(root)
+                for fn in fns:
+                    fp = rp / fn
+                    try:
+                        st = fp.lstat()
+                    except OSError:
+                        continue
+                    ino_key = (st.st_dev, st.st_ino)
+                    sz = st.st_size
+                    if ino_key not in seen_inodes:
+                        seen_inodes.add(ino_key)
+                        total_bytes += sz
+                    file_count += 1
+                    if fp.suffix.lower() in VIDEO_EXT:
+                        videos.append({"rel": fp.relative_to(base).as_posix(), "bytes": sz})
+            target["folders"].append({
+                "name": name,
+                "bytes": total_bytes,
+                "files": file_count,
+                "videos": sorted(videos, key=lambda v: v["rel"]),
+            })
+        target["folders"].sort(key=lambda f: (-f["bytes"], f["name"]))
+    return out
+
+
 def cmd_scan() -> Dict[str, Any]:
     paths = _resolve_paths(_load_env())
     q_count, q_bytes, _ = _find_qbit_rotated_logs(paths["qbit_logs"])
@@ -373,6 +448,7 @@ def cmd_scan() -> Dict[str, Any]:
         "qbit_logs": {"count": q_count, "bytes": q_bytes, "path": str(paths["qbit_logs"])},
         "old_dumps": {"count": d_count, "bytes": d_bytes, "keep": KEEP_DUMPS},
         "recycle": _recycle_report(paths),
+        "media": _media_inventory(paths),
     }
 
 

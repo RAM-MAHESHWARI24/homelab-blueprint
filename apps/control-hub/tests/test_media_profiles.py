@@ -460,7 +460,7 @@ class TestCollectMedia(unittest.TestCase):
 
     def test_new_rules_have_defaults_and_info(self):
         for rule in ("download_needs_attention", "download_doctor_paused", "profile_drift", "indexer_degraded",
-                     "library_language_mismatch", "library_tv_incompatible", "disk_forecast"):
+                     "library_language_mismatch", "library_tv_incompatible", "disk_forecast", "unlinked_media"):
             self.assertIn(rule, alerts.DEFAULT_CONFIG["rules"])
             self.assertIn(rule, alerts.RULE_INFO)
 
