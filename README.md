@@ -116,6 +116,7 @@ Teardown reads the install manifest and removes only what the installer created.
 - [Tailscale Remote HTTPS & phone setup](docs/TAILSCALE_REMOTE_HTTPS.md)
 - [Static IP changes and rollback](docs/NETPLAN_STATIC_IP_QUIRKS.md)
 - [Storage and hardlinks](docs/STORAGE_AND_HARDLINKS.md)
+- [Drive spin-down, Wake-on-LAN and a wake button](docs/HDD_SPINDOWN_AND_WAKE.md)
 - [Release profiles and dual audio](docs/MEDIA_RELEASE_PROFILES.md)
 - [Download Doctor: stuck downloads and upgrade sweeps](docs/DOWNLOAD_DOCTOR.md)
 - [Playing over SMB with Nova Video Player](docs/SMB_PLAYBACK_WITH_NOVA.md)

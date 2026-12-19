@@ -113,6 +113,8 @@ Find the most efficient entry point based on your current task:
   * *Why it matters:* Watching the library on Android TVs from the Samba share: NFO metadata owned by Radarr/Sonarr, preferred audio and subtitle language, which codecs to allow, resume files and naming.
 * **[Power Management & RTC Wake](POWER_MANAGEMENT_RTCWAKE.md)**
   * *Why it matters:* Deep-dive into automated ACPI S3 Suspend-to-RAM (~1.2W) at midnight, CMOS hardware RTC wakeup alarms at 06:00 AM, and active download/SMB safety checks.
+* **[Drive Spin-Down, Wake-on-LAN & Wake Button](HDD_SPINDOWN_AND_WAKE.md)**
+  * *Why it matters:* Whether nightly sleep protects the HDD, letting only the data drive spin down when idle and wake on SMB access, Wake-on-LAN troubleshooting, and where a wake button can live.
 
 ### 3. Day-to-Day Operations & Control Hub
 
