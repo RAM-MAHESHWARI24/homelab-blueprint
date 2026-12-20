@@ -1,0 +1,25 @@
+{
+  "_README": "Copy into the watches folder, rename (the file name is the watch id) and set your pincode. Every grade and RAM/SSD variant of every matching listing is tracked.",
+  "name": "ThinkPad T14 Gen 2 AMD",
+  "provider": "cashify",
+  "enabled": true,
+  "pincode": "110001",
+  "search_queries": ["thinkpad t14 amd", "thinkpad t14 ryzen", "thinkpad t14 gen 2", "thinkpad t14 gen2a"],
+  "match_name_regex": "\\bT14\\b(?!s).*Ryzen\\s*\\d?\\s*Pro\\s*5\\d{3}|\\bT14\\s*(Gen\\s*2\\s*a\\b|AMD\\s*Gen\\s*2\\b|Gen\\s*2\\s*AMD\\b)",
+  "seed_listings": {
+    "122334": "/buy-refurbished-laptops/renewed-thinkpad-t-series-t14-gen2a-amd-ryzen5-pro-5000u-series-14-inch"
+  },
+  "discovery_interval_minutes": 60,
+  "max_price": null,
+  "variant_filter": {"grades": [], "config_regex": ""},
+  "alerts": {
+    "in_stock": true,
+    "new_listing": true,
+    "new_variant": true,
+    "price_drop": true,
+    "price_rise_in_stock": true,
+    "sold_out": true,
+    "daily_summary": true
+  },
+  "ntfy_topic": ""
+}

@@ -160,6 +160,26 @@ def test_tv_config_render():
     print("  [OK] no built-in TVs, configured TVs kept, wizard IPs still win")
 
 
+def test_deal_watch_module():
+    """deal-watch: wizard ids map to the module, its cron template renders fully, dry-run reports it."""
+    from setup.installer.deployer import MODULE_ALIASES, MODULE_ORDER, Deployment
+    from setup.installer.host import render_template
+
+    print("Testing the deal-watch installer module...")
+    assert MODULE_ALIASES["deal-watch"] == MODULE_ALIASES["deal_watch"] == "deal_watch"
+    assert "deal_watch" in MODULE_ORDER
+    d = Deployment(str(REPO_ROOT), {"dry_run": True, "enabled_services": ["deal_watch"]})
+    cron = render_template((REPO_ROOT / "apps" / "deal-watch" / "host" / "cron" / "deal-watch")
+                           .read_text(encoding="utf-8"), d.template_vars())
+    assert "{{" not in cron, "unrendered placeholder in the deal-watch cron template"
+    assert "/apps/deal-watch/deal_watch.py run" in cron and "DEAL_WATCH_CONFIG=" in cron
+    d.module_deal_watch()
+    assert "deal_watch (dry-run)" in d.services_launched, d.services_launched
+    example = json.loads((REPO_ROOT / "apps" / "deal-watch" / "config.example.json").read_text(encoding="utf-8"))
+    assert not example["ntfy"]["topic"], "the example config must not ship an ntfy topic"
+    print("  [OK] aliases, cron render and dry-run registration")
+
+
 def test_release_preferences():
     """Release preferences: defaults, validation, and upgrades that keep (or default off) the pack."""
     from setup.installer.release_prefs import normalize_release_prefs, supported_languages
@@ -379,6 +399,7 @@ def run_tests():
         test_photos_image_override()
         test_photo_external_mount()
         test_tv_config_render()
+        test_deal_watch_module()
         test_no_stdlib_shadowing()
         test_sudoers_template_sudo_rs()
 

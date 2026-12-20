@@ -1,0 +1,16 @@
+{
+  "_README": "Copy to config.json. Paths are relative to this file unless absolute. Put one watch per file in watches_dir (see examples/).",
+  "watches_dir": "watches",
+  "state_dir": "state",
+  "ntfy": {
+    "server": "https://ntfy.sh",
+    "topic": "",
+    "token": ""
+  },
+  "ntfy_from_alerts_json": "",
+  "daily_summary_hour": 9,
+  "alert_after_failures": 6,
+  "startup_jitter_seconds": 30,
+  "http_timeout_seconds": 25,
+  "polite_delay_seconds": 1.5
+}

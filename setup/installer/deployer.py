@@ -69,6 +69,8 @@ MODULE_ALIASES = {
     "tv_updater": "tv_autoupdater",
     "tv-updater": "tv_autoupdater",
     "tv_autoupdater": "tv_autoupdater",
+    "deal_watch": "deal_watch",
+    "deal-watch": "deal_watch",
     "sleep_guard": "sleep_guard",
     "ml_schedule": "ml_schedule",
     "photo_backup": "photo_backup",
@@ -78,7 +80,7 @@ MODULE_ALIASES = {
 }
 DEFAULT_MODULES = ["media", "photos", "control_hub"]
 # Docker stacks first, then the daemon, then host integrations that depend on them.
-MODULE_ORDER = ["media", "photos", "control_hub", "ml_schedule", "photo_backup", "sleep_guard", "tv_autoupdater", "samba", "tailscale"]
+MODULE_ORDER = ["media", "photos", "control_hub", "ml_schedule", "photo_backup", "sleep_guard", "tv_autoupdater", "deal_watch", "samba", "tailscale"]
 
 COMPOSE_PULL_TIMEOUT = int(os.getenv("HOMELAB_COMPOSE_PULL_TIMEOUT", "1800"))
 COMPOSE_UP_TIMEOUT = int(os.getenv("HOMELAB_COMPOSE_UP_TIMEOUT", "600"))
@@ -891,6 +893,51 @@ class Deployment:
         self.services_launched.append("tv_autoupdater")
         self.log("TV auto-updater cron registered.")
 
+    def module_deal_watch(self) -> None:
+        """Stock and price alerts (apps/deal-watch): config and watches in /etc/homelab/deal-watch,
+        state in /var/lib/homelab/deal-watch, ntfy taken from the Control Hub alert settings."""
+        module_dir = self.root / "apps" / "deal-watch"
+        cron_src = module_dir / "host" / "cron" / "deal-watch"
+        if self.dry_run:
+            self.log("Would seed /etc/homelab/deal-watch and register the deal-watch cron schedule.")
+            self.services_launched.append("deal_watch (dry-run)")
+            return
+        if not self.linux:
+            return
+        if not cron_src.exists():
+            self.fail("deal_watch", "cron template apps/deal-watch/host/cron/deal-watch missing")
+            return
+        ensure_system_user(SERVICE_USER, self.manifest, extra_groups=["docker"], home_dir=self.state_dir / "home")
+        etc_dir = self.etc_dir / "deal-watch"
+        watches_dir = etc_dir / "watches"
+        state_dir = self.state_dir / "deal-watch"
+        try:
+            for d in (etc_dir, watches_dir, state_dir):
+                d.mkdir(parents=True, exist_ok=True)
+                self.manifest.add_dir(d)
+            run_command(["chown", f"{SERVICE_USER}:{SERVICE_USER}", str(state_dir)], timeout=30)
+            cfg_path = etc_dir / "config.json"
+            if not cfg_path.exists():  # never overwrite the user's settings on a re-run
+                cfg = json.loads((module_dir / "config.example.json").read_text(encoding="utf-8"))
+                cfg.pop("_README", None)
+                cfg.update({"watches_dir": str(watches_dir), "state_dir": str(state_dir),
+                            "ntfy_from_alerts_json": str(self.state_dir / "control-hub" / "alerts.json")})
+                tmp = cfg_path.with_name(cfg_path.name + ".tmp")
+                tmp.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+                os.replace(tmp, cfg_path)
+                self.manifest.add_file(cfg_path)
+            # root owns the settings; the service user may read them (0640 / 0750).
+            for path, mode in ((etc_dir, 0o750), (watches_dir, 0o750), (cfg_path, 0o640)):
+                run_command(["chgrp", SERVICE_USER, str(path)], timeout=10)
+                os.chmod(path, mode)
+        except OSError as e:
+            self.fail("deal_watch", f"could not prepare {etc_dir} or {state_dir}: {e}")
+            return
+        install_cron(cron_src, "deal-watch", self.manifest, variables=self.template_vars())
+        self.services_launched.append("deal_watch")
+        self.log("deal-watch cron registered. Add watches to /etc/homelab/deal-watch/watches "
+                 "(see apps/deal-watch/README.md).")
+
     def module_sleep_guard(self) -> None:
         script = self.root / "apps" / "control-hub" / "host" / "server-suspend.sh"
         cron_src = self.root / "apps" / "control-hub" / "host" / "cron" / "server-suspend"
@@ -1015,6 +1062,7 @@ class Deployment:
             "photo_backup": self.module_photo_backup,
             "control_hub": self.module_control_hub,
             "tv_autoupdater": self.module_tv_autoupdater,
+            "deal_watch": self.module_deal_watch,
             "sleep_guard": self.module_sleep_guard,
             "samba": self.module_samba,
             "tailscale": self.module_tailscale,

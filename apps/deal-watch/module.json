@@ -1,0 +1,12 @@
+{
+  "name": "deal-watch",
+  "description": "Stock and price alerts for online listings (every grade and RAM/storage variant), with a delivery-pincode check, sent to ntfy.",
+  "publish": false,
+  "repo": null,
+  "split_secret": null,
+  "blueprint_modules": ["deal_watch"],
+  "standalone": {
+    "install": "install.sh",
+    "requires": ["python3 >= 3.10 (standard library only)", "an ntfy topic"]
+  }
+}

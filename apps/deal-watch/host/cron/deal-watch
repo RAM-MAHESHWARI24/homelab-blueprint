@@ -1,0 +1,6 @@
+# deal-watch - stock and price alerts for online listings, sent to ntfy.
+# Checks every enabled watch in {{ETC_DIR}}/deal-watch/watches every 10 minutes
+# as the unprivileged service user. State and logs stay on the system disk.
+# Rendered by the installer: {{INSTALL_DIR}}, {{SERVICE_USER}}, {{STATE_DIR}}, {{ETC_DIR}}
+DEAL_WATCH_CONFIG={{ETC_DIR}}/deal-watch/config.json
+*/10 * * * * {{SERVICE_USER}} /usr/bin/flock -n {{STATE_DIR}}/deal-watch/.lock /usr/bin/python3 {{INSTALL_DIR}}/apps/deal-watch/deal_watch.py run >> {{STATE_DIR}}/deal-watch/deal-watch.log 2>&1

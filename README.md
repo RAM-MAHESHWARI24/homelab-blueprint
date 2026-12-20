@@ -68,6 +68,7 @@ sudo ./setup.sh --headless --config my-profile.json
 | Photo tools | [`apps/immich-face-xmp-exporter/`](apps/immich-face-xmp-exporter/) | Face-tag XMP export, ML on/off schedule, nightly backup | [noodle-gallery-tools](https://github.com/RAM-MAHESHWARI24/noodle-gallery-tools) |
 | Control Hub | [`apps/control-hub/`](apps/control-hub/) | Dashboard, indexer picker, Sleep Guard, static-IP changes | [control-hub](https://github.com/RAM-MAHESHWARI24/control-hub) |
 | TV auto-updater | [`apps/tv-autoupdater/`](apps/tv-autoupdater/) | Keeps SmartTube and CloudStream current on Android TVs over ADB, with pinned signing keys | [tv-autoupdater](https://github.com/RAM-MAHESHWARI24/tv-autoupdater) |
+| Deal watch | [`apps/deal-watch/`](apps/deal-watch/) | Stock and price alerts for products you want (every variant, pincode delivery check), sent to ntfy | Blueprint only |
 | Host extras | [`system/`](system/) | Samba shares, Tailscale forwarding | Blueprint only |
 
 Already running your own homelab? Each module marked with a repository installs on its own with its `install.sh`. Those repositories are read-only mirrors published from this one on every release; see [Releasing](docs/RELEASING.md).

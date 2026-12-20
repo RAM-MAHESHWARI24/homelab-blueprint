@@ -1,0 +1,19 @@
+# Your settings and watches (may hold an ntfy token and your pincode)
+config.json
+watches/*
+!watches/.gitkeep
+
+# Runtime state, price history and logs
+state/
+*.log
+*.tmp
+
+# Python artifacts
+__pycache__/
+*.py[cod]
+venv/
+.venv/
+
+# OS junk
+.DS_Store
+Thumbs.db

@@ -120,6 +120,8 @@ Find the most efficient entry point based on your current task:
   * *Why it matters:* Backup, reuse of an existing Immich database password/version, cut-over/rollback, and upgrading or syncing host helpers on an already-installed v2 server.
 * **[Control Hub Alerts: Channels and Setup](CONTROL_HUB_ALERTS.md)**
   * *Why it matters:* What triggers an alert and step-by-step setup for ntfy (public, account or self-hosted with a password), Telegram, Discord and email, with quiet hours and error fixes.
+* **[Deal Watch: Stock and Price Alerts](../apps/deal-watch/README.md)**
+  * *Why it matters:* Get an ntfy alert when a product you want (every grade and RAM/storage variant) comes in stock or drops in price, with a delivery check for your pincode. How to create your own watch, and [how the Cashify provider was built](../apps/deal-watch/docs/HOW_IT_WORKS.md).
 * **[Control Hub media cards](../apps/control-hub/README.md)**
   * *Why it matters:* What the Apps and Overview cards show for the media pipeline: the download queue and Download Doctor, release profiles and drift, library insights and the indexer scoreboard, the request tracker ("why isn't it downloading?") and cleanup suggestions, the activity feed, and what each TV is playing.
 * **[Control Hub Configuration Center](CONTROL_HUB_CONFIGURATION_CENTER.md)**
@@ -191,6 +193,7 @@ Every primary module in this monorepo includes a dedicated, colocated `README.md
 │   ├── mediaserver/README.md                # Docker Compose Media Stack (Jellyfin, *arrs, qBit)
 │   ├── noodle-gallery/README.md             # Photo Cloud, PostgreSQL VectorChord & Face Recognition
 │   ├── tv-autoupdater/README.md             # Smart TV Fleet ADB Wireless App Synchronizer
+│   ├── deal-watch/README.md                 # Stock & Price Alerts for Products, Sent to ntfy
 │   └── immich-face-xmp-exporter/README.md   # Non-Destructive Bidirectional Face XMP Sidecar Sync
 ├── system/README.md                         # Host Systemd Services, Cron Jobs & Sleep Daemons
 └── testing/README.md                        # Master QA Verification Plan & CI Automation

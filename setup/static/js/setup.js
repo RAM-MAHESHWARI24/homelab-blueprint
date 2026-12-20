@@ -477,6 +477,7 @@ async function executeDeployment(mode) {
     if (document.getElementById("pow-svc-media").checked) services.push("media");
     if (document.getElementById("pow-svc-photos").checked) services.push("photos");
     if (document.getElementById("pow-svc-tv").checked) services.push("tv_autoupdater");
+    if (document.getElementById("pow-svc-deal-watch").checked) services.push("deal_watch");
     if (document.getElementById("pow-svc-sleep").checked) services.push("sleep_guard");
     if (document.getElementById("pow-svc-ml-schedule").checked) services.push("ml_schedule");
     if (document.getElementById("pow-svc-photo-backup").checked) services.push("photo_backup");
