@@ -24,6 +24,7 @@ This toolkit provides:
 5. **Intelligent Path Translation**: Automatically resolves Docker container mount offsets (e.g. `/data/upload/` $\to$ `/data/immich/upload/upload/`) so it runs cleanly on host, cron, or inside containers.
 6. **Automated Cloud Backup & Retention**: Provides consistent `pg_dumpall | gzip` snapshots, 7-day retention pruning, and `rclone sync --track-renames` with trash safety buffers.
 7. **AI Power Scheduling**: Includes resource-saving scheduler (`immich-ml-control.sh`) to throttle heavy ML inference during human peak hours on low-power mini-PCs / SBCs.
+8. **Folder-to-Album Auto-Sync & Time-Window Extractor**: Mirrors external-library folders into Noodle Gallery albums and nested Shared Space album folders automatically (`sync_folder_albums.py`), and safely extracts photos + videos + `.xmp` sidecars from phone camera folders by date/time range (`extract_to_album.py`).
 
 ---
 
@@ -112,6 +113,32 @@ database container from the same image, and feed it the dump with
 sudo ./install.sh --cron
 ```
 This installs `/etc/cron.d/immich-backup` (22:00 nightly), the monthly `photo-restore-test.timer` and `/etc/cron.d/immich-ml`, which starts the ML container at 06:00 and stops it at 10:00. Paths come from `.env`.
+
+---
+
+## 📁 Folder-to-Album Auto-Sync & Time-Window Extractor
+
+External libraries scan new files into your timeline automatically, but albums in Immich/Noodle Gallery are static lists of asset IDs. Two stdlib-only scripts keep folder-based albums in sync:
+
+1. **[`sync_folder_albums.py`](sync_folder_albums.py)** — Configured via `album_folder_map.json` (start from [`album_folder_map.example.json`](album_folder_map.example.json)):
+   * Discovers newly created non-empty subfolders under configured `watch_roots` (ignoring hidden folders like `.comments` and configured container directories), creates an album via the REST API, links it to configured Shared Spaces and nested Space Album Folders, and updates the map.
+   * Adds any newly scanned timeline assets under every mapped folder prefix via `PUT /api/albums/:id/assets` so Shared Spaces, thumbnails, face matching, and mobile clients stay in sync.
+   * Optionally writes an atomic `0644` `status.json` (`--status-file`) and Markdown catalog (`--write-catalog`).
+   ```bash
+   python3 sync_folder_albums.py --dry-run
+   python3 sync_folder_albums.py --verbose --status-file /var/lib/homelab/photo-albums/status.json
+   ```
+
+2. **[`extract_to_album.py`](extract_to_album.py)** — Extracts photos and videos across configured phone camera dump folders by date/time window (or anchor start/end filenames) into a target category folder:
+   * Defaults to a safe dry-run preview showing per-phone counts, file formats, face-tag sidecar status, and nearest files before/after the window.
+   * Exports missing `.xmp` face sidecars before moving, moves every media file together with its `.xmp`, avoids cross-phone filename collisions, triggers a library scan, and runs `sync_folder_albums.py` to publish the new album immediately.
+   ```bash
+   # Preview (dry-run)
+   python3 extract_to_album.py --category trips --name "Summer 2025" --from "2025-07-01" --to "2025-07-05"
+
+   # Execute move + scan + album sync
+   python3 extract_to_album.py --category trips --name "Summer 2025" --from "2025-07-01" --to "2025-07-05" --apply
+   ```
 
 ---
 
