@@ -39,6 +39,7 @@ We adopt **ACPI S3 Suspend-to-RAM orchestrated by a multi-guard daemon script (`
 
 ## References
 * [Power Management & RTC Wake Guide](../POWER_MANAGEMENT_RTCWAKE.md)
+* [ADR-0006: Data-Drive Spin-Down Instead of Nightly Server Suspend](0006-hdd-spindown-instead-of-nightly-suspend.md) (Proposed; would make this suspend opt-in)
 * [Server Suspend Script](../../apps/control-hub/host/server-suspend.sh)
 * [System Host Daemons](../../system/README.md)
 

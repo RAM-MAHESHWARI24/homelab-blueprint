@@ -217,7 +217,7 @@ Linux or macOS: `wakeonlan <mac>` or `etherwake -i <nic> <mac>`.
 Windows PowerShell, bound to the LAN adapter:
 
 ```powershell
-$mac = '<aa:bb:cc:dd:ee:ff>' -split '[:-]' | ForEach-Object { [byte]('0x' + $_) }
+$mac = '<aa:bb:cc:dd:ee:ff>' -split '[:-]' | ForEach-Object { [Convert]::ToByte($_, 16) }
 $pkt = [byte[]](,0xFF * 6) + ($mac * 16)
 $local = New-Object Net.IPEndPoint ([Net.IPAddress]::Parse('<this-pc-lan-ip>')), 0
 $udp = New-Object Net.Sockets.UdpClient $local
@@ -254,8 +254,61 @@ If you use drive spin-down ([section 2](#2-drive-spin-down-the-drive-sleeps-the-
 
 ---
 
+## 8. Field trial: replacing nightly sleep with spin-down
+
+The blueprint is trialling spin-down as a replacement for the nightly S3 suspend. The decision and its success criteria are recorded in [ADR-0006](adr/0006-hdd-spindown-instead-of-nightly-suspend.md). The trial runs in two phases.
+
+### 8.1. Phase A: manual trial on a live server (2 to 3 days)
+
+No blueprint code changes. Every step is reversible.
+
+1. **Record a baseline** of the wear counters:
+   ```bash
+   sudo mkdir -p /var/log/hdd-spindown-test
+   sudo smartctl -A /dev/disk/by-id/<disk-id> \
+     | grep -Ei 'Start_Stop|Load_Cycle|Power_On_Hours|Temperature' \
+     | sudo tee /var/log/hdd-spindown-test/baseline.txt
+   ```
+2. **Set a 1-hour spin-down** by stable disk ID. Back up `/etc/hdparm.conf`, then use a `by-id` path and `spindown_time = 242` ([section 3.4](#34-option-a-hdparm-internal-sata-drives)). Apply it now with `sudo hdparm -S 242 /dev/disk/by-id/<disk-id>`.
+3. **Turn off nightly suspend** with the Control Hub Sleep Guard toggle, or set `"enabled": false` in `/etc/server-suspend.conf` after backing it up. Confirm with a dry run:
+   ```bash
+   sudo DRY_RUN=1 /usr/local/sbin/server-suspend.sh
+   sudo tail -1 /var/log/server-suspend.log   # expect: [DISABLED] ... Aborting suspend.
+   ```
+4. **Log drive state every 10 minutes** with a temporary script on a transient systemd timer. The timer disappears on reboot, so nothing is left behind. The script must never wake the disk: use `hdparm -C` for the power state and `smartctl -n standby` for counters (it skips a sleeping disk).
+   ```bash
+   sudo systemd-run --unit=hdd-spindown-log --on-calendar='*:0/10' \
+     /usr/local/sbin/hdd-spindown-log.sh
+   # appends: <time> state=<active/idle|standby> start_stop=<n> load_cycle=<n>
+   ```
+
+**Rollback:** turn Sleep Guard back on (or restore the `server-suspend.conf` backup), restore the `hdparm.conf` backup, and run `sudo systemctl stop hdd-spindown-log.timer`.
+
+### 8.2. Evaluating the trial
+
+Compare `/var/log/hdd-spindown-test/state.log` against `baseline.txt`:
+
+| Check | Pass |
+|---|---|
+| Spin-ups a day (`Start_Stop_Count` delta) | Fewer than about 10 |
+| `state=standby` entries | Long stretches, especially overnight |
+| `Load_Cycle_Count` growth | Clearly slower than the pre-trial rate |
+| Everyday use | Only the first-access delay of 5 to 10 seconds |
+
+If the drive keeps waking, find the process responsible ([section 4](#4-verify-and-tune)) and move it to the SSD or lengthen its schedule before you judge the trial.
+
+### 8.3. Phase B: blueprint feature (only after Phase A passes)
+
+* The installer probes the HDD behind `HDD_DATA` and writes a managed spin-down entry by `/dev/disk/by-id`, with `HDD_SPINDOWN_MINUTES` (default 60). It falls back to `hd-idle`.
+* Control Hub gets a power mode (*Drive spin-down*, *Server sleep*, *Both*) and a drive panel showing state, spin-ups per day and head-parking rate.
+* Nightly suspend is off by default and stays available as an opt-in.
+* Tests, documentation updates, ADR-0006 moved to **Accepted**, and the temporary trial logger removed.
+
+---
+
 ## References
 
+* [ADR-0006: Data-Drive Spin-Down Instead of Nightly Server Suspend](adr/0006-hdd-spindown-instead-of-nightly-suspend.md)
 * [Power Management & RTC Wake](POWER_MANAGEMENT_RTCWAKE.md)
 * [ADR-0003: ACPI S3 Suspend with RTC Wake](adr/0003-acpi-s3-sleep-guard-power-automation.md)
 * [Storage and Hardlinks](STORAGE_AND_HARDLINKS.md)
