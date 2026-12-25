@@ -4,6 +4,9 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Documentation
+- [Networking: Tailscale & Samba](docs/NETWORKING_TAILSCALE_SAMBA.md): how to try a direct connection behind carrier-grade NAT by moving Tailscale to UDP port `3478`, with an automatic undo. Added a [case study](docs/TAILSCALE_CGNAT_EXCITEL_CASE_STUDY.md) of the Excitel and Airtel connection it was found on, including the measurements, what did not work and what is unproven.
+
 ## [2.4.0] - 2026-12-25
 
 ### Added
