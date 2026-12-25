@@ -4,6 +4,14 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [2.4.1] - 2026-12-25
+
+Documentation release: only the reported version number changes in the code.
+
+### Documentation
+- [Networking: Tailscale & Samba](docs/NETWORKING_TAILSCALE_SAMBA.md): how to try a direct connection behind carrier-grade NAT by moving Tailscale to UDP port `3478`, with an automatic undo. Added a [case study](docs/TAILSCALE_CGNAT_EXCITEL_CASE_STUDY.md) of the Excitel and Airtel connection it was found on, including the measurements, what did not work and what is unproven.
+- Corrected the BBR measurements in the same guide after a second round: BBR made seeking faster over a relay, but did not reliably raise throughput.
+
 ## [2.4.0] - 2026-12-25
 
 ### Added

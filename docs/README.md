@@ -93,7 +93,9 @@ Find the most efficient entry point based on your current task:
 * **[Safe Netplan Static IP](NETPLAN_STATIC_IP_QUIRKS.md)**
   * *Why it matters:* Covers Ubuntu Netplan v2 configuration, YAML formatting quirks, and the revert-timer flow (backup, apply, confirm from the new address) that prevents SSH lockout.
 * **[Networking: Tailscale & Samba](NETWORKING_TAILSCALE_SAMBA.md)**
-  * *Why it matters:* Tailscale mesh subnet routing for secure remote access without port forwarding, paired with the opt-in Samba shares (`Media` and `Photos`).
+  * *Why it matters:* Tailscale mesh subnet routing for secure remote access without port forwarding, paired with the opt-in Samba shares (`Media` and `Photos`), and how to get from a slow relay to a direct connection.
+* **[Case Study: Tailscale Through Carrier-Grade NAT (Excitel and Airtel)](TAILSCALE_CGNAT_EXCITEL_CASE_STUDY.md)**
+  * *Why it matters:* Why a port forward did not help behind Excitel's shared address, how UDP port `3478` made the connection direct, the measurements, and what is still unproven.
 * **[Tailscale Remote HTTPS & Phone Tailnet Setup](TAILSCALE_REMOTE_HTTPS.md)**
   * *Why it matters:* One-command `tailscale serve` HTTPS reverse proxy with automatic MagicDNS certificates and iOS/Android phone onboarding.
 * **[Gigabit LAN Diagnostics](GIGABIT_LAN_DIAGNOSTICS.md)**
@@ -211,5 +213,6 @@ Every primary module in this monorepo includes a dedicated, colocated `README.md
 | **System pre-flight or Docker failure** | `./setup.sh --doctor` (8-dimension probe) | [Setup Wizard Guide](../setup/README.md) |
 | **Outdated `.env` after updating repo** | `./setup.sh --migrate` (automated upgrade) | [Maturity Model](STANDARDS_AND_MATURITY_MODEL.md) |
 | **Clean stack reset or uninstallation** | `./teardown.sh --dry-run` (safe teardown) | [Root Guide](../README.md) |
+| **Remote access or SMB over Tailscale is slow** | `tailscale ping <server>` (`DERP` means relayed) | [Networking: Tailscale & Samba](NETWORKING_TAILSCALE_SAMBA.md#slow-remote-playback-direct-vs-relayed-connections) |
 | **Network speeds capped at 100 Mbps** | `ethtool <nic>` (check Speed & Duplex) | [Gigabit LAN Diagnostics](GIGABIT_LAN_DIAGNOSTICS.md) |
 
