@@ -22,6 +22,10 @@
    directory mask = 0775
    force create mode = 0664
    force directory mode = 0775
+   # Kernel sendfile and async I/O: less copying overhead for large media reads
+   use sendfile = yes
+   aio read size = 1
+   aio write size = 1
 
 [Photos]
    comment = Homelab photo and video library
@@ -34,6 +38,9 @@
    directory mask = 0775
    force create mode = 0664
    force directory mode = 0775
+   use sendfile = yes
+   aio read size = 1
+   aio write size = 1
    # macOS Finder niceties (needs vfs_fruit, shipped with samba)
    vfs objects = fruit streams_xattr
    fruit:metadata = stream

@@ -18,6 +18,36 @@ To securely access home server services (Jellyfin, Immich, Control Hub) from out
 
 All Tailscale-connected phones and laptops can now access `http://<your-server-ip>:7575` directly from cellular or external Wi-Fi networks.
 
+### Slow Remote Playback: Direct vs Relayed Connections
+Tailscale connects two devices directly when it can. When neither router lets a direct connection through (for example, both ends are behind carrier-grade NAT), traffic goes through one of Tailscale's DERP relays instead, which is much slower. Raw SMB suffers most, because every seek waits for several round trips.
+
+1. **Check the path** from the client:
+   ```bash
+   tailscale status          # "direct <ip>:<port>" or "relay <region>" next to the server
+   tailscale ping <server>   # "via DERP(<region>)" means relayed
+   ```
+   On one relayed setup, SMB reads ran at about 1 MB/s although the relay itself carried almost 3 MB/s: a player usually asks for one block at a time and waits a full round trip for each. Samba's own settings (`sendfile`, async I/O) made no noticeable difference there.
+2. **Get a direct connection.** Either of these is enough:
+   - **A port forward:** enable UPnP or forward UDP `41641` to the server. This only works if the router's WAN address (on its status page) is the same as the public address `tailscale netcheck` shows on the server. If they differ, the provider runs carrier-grade NAT; ask it for a public IPv4 address.
+   - **IPv6 at both ends:** `tailscale netcheck` must say `IPv6: yes` on the server and on the client. If the server says no, look for an IPv6 setting on its router.
+3. **If it stays relayed, use BBR congestion control on the server.** It recovers faster after each pause on a slow, distant link. Measured over the relay above, alternating both settings: 64 KB sequential reads went from 0.7–1.2 to 1.9 MB/s, and a seek plus the first 1 MB from 0.6–1.4 to about 0.45 seconds. It applies to every outgoing TCP connection of the server, so the installer does not set it:
+   ```bash
+   echo tcp_bbr | sudo tee /etc/modules-load.d/homelab-bbr.conf
+   sudo tee /etc/sysctl.d/98-homelab-tcp-latency.conf <<'EOT'
+   net.ipv4.tcp_congestion_control = bbr
+   net.ipv4.tcp_slow_start_after_idle = 0
+   EOT
+   sudo modprobe tcp_bbr && sudo sysctl -p /etc/sysctl.d/98-homelab-tcp-latency.conf
+   ```
+   Reconnect the share afterwards, because open connections keep the old setting. To undo it, delete both files and restart the server.
+4. **Keep the link free and the video small.** A large upload over the same relay slows playback too. Play through Jellyfin (`:8096`), which can lower the bitrate, or prefer compact HEVC releases.
+
+### Overlapping Subnets
+Many routers use `192.168.1.0/24`, so the network you are visiting may use the same addresses as the subnet your server advertises. A LAN address such as `<server-lan-ip>` is then ambiguous.
+
+* Away from home, use the server's Tailscale address (`100.x.y.z`) or MagicDNS name. Neither needs the subnet route.
+* If you do not need other devices on the home LAN, turn the route off on that client: `tailscale set --accept-routes=false` ("Use Tailscale subnets" in the Windows tray menu).
+
 ---
 
 ## 2. Samba Shares (`system/networking/homelab-shares.conf.example`)
@@ -25,8 +55,12 @@ Samba is an opt-in module of the Setup Wizard. The installer renders the templat
 
 * **`[Media]` (`DATA_DIR`, default `/mnt/hdd/data`):**
   - Browseable share for adding torrents, managing movies and playing media.
-  - File permissions: `create mask = 0775`, `directory mask = 0775`.
+  - File permissions: `create mask = 0664`, `directory mask = 0775`.
+  - Streaming & seek tuning: `use sendfile = yes`, `aio read size = 1`, `aio write size = 1` allow kernel `sendfile()` reads and asynchronous disk I/O, which lowers copying overhead on the server. This does not speed up a connection limited by the network, such as a Tailscale relay.
 * **`[Photos]` (`MEMORIES_DIR`):**
-  - The photo library, with `vfs_fruit` extras for macOS clients.
+  - The photo library, with `use sendfile = yes`, async I/O, and `vfs_fruit` extras for macOS clients.
+* **Custom `[global]` multichannel note & Gigabit link check:**
+  - If enabling SMB multichannel manually in `/etc/samba/smb.conf`, the valid Samba 4 directive is `server multi channel support = yes` (`server multi channel = yes` is an unknown parameter that `smbd` ignores; `testparm` reports it).
+  - Verify your server NIC negotiated `1000Mb/s` (`ethtool <iface>`); a Gigabit adapter showing `Speed: 100Mb/s` usually points to the cable or a 100 Mb/s router or switch port, and caps LAN transfers at about 11 MB/s.
 
 No share exposes the root filesystem. Access is limited to the host user (`valid users = {{HOST_USER}}`).

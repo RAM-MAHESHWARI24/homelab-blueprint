@@ -41,6 +41,7 @@ Patience counts **awake** time only: the server sleeps at night, so 12 hours of 
 | Downloading, but more than 3 days left | 24 h | Replace, unless it is past 90% |
 | Error or missing files | 1 h | Remove without blocklist and search again |
 | Finished, but the app can never import it ("No files found are eligible", sample only, no audio tracks) | 6 h | Replace |
+| Finished, held as "Not a Custom Format upgrade" (not owned by an active compact/chosen-copy job, and no other file in the download still waiting to be imported) | 6 h | Discard (remove from client and queue without blocklisting or searching again) |
 | Queued and never started | 24 h | Alert only (a settings problem, not a bad release) |
 
 A download at 90% or more with a full copy reachable is re-announced first and gets twice the patience.
@@ -87,7 +88,7 @@ Films need no special job: with the [release profiles](MEDIA_RELEASE_PROFILES.md
 4. **Grab** it, but only with the release size plus 20 GB free, and not while a video is open on the Samba share (someone is watching). The job then follows the download in Sonarr's queue by its title, or by its download id once qBittorrent renames it to the torrent's own name.
 5. **Import.** Sonarr's import check is looser than its grab check: a new file that scores higher than the old one by any amount (an HEVC file over an x264 one, for example) is imported by Sonarr itself as soon as it finishes. Otherwise Sonarr holds the download as "not an upgrade", and the job checks the files the way the auto-importer does (videos only, no samples, the series title in the name, exactly the expected episodes) and runs Sonarr's manual import. Either way Sonarr replaces each old file during the import, so the old one goes to the recycle bin only after its replacement is in place. When the files fail that check (a "Season 02" pack that really holds season 3 was seen live), nothing is imported: the download is removed from the queue and blocklisted, so it is never grabbed again, nothing is searched in its place, and the attempt counts as one of the title's three tries (see below).
 6. **Verify.** Every episode has a new file, the total is smaller, and the second-language audio is still there. The GB saved go into `status.json`. On a mismatch you get an alert; the old files stay in the recycle bin for 7 days.
-7. **Retry.** If a download fails or is replaced as stuck, the next run picks again. After three failed candidates the title rests for 14 days.
+7. **Retry.** If a download fails or is replaced as stuck, any un-imported sibling episodes from the same batch are cleaned out of the queue (without blocklisting or searching again) so they never linger at `importPending`, and the next run picks again. After three failed candidates the title rests for 14 days.
 
 It is watch-only in the Doctor's first week, like everything else: it logs `would_compact` with the release it would grab. To protect a series, tag it `keep` in Sonarr.
 
