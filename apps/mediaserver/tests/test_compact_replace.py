@@ -81,6 +81,7 @@ class FakeSonarr:
         if path.startswith("/api/v3/queue?"):
             return 200, {"records": copy.deepcopy(self.queue)}
         if path.startswith("/api/v3/manualimport?"):
+            assert "seriesId=" not in path, "Sonarr v4 scans the library folder instead of downloadId when seriesId is passed"
             return 200, copy.deepcopy(self.manual)
         if path == "/api/v3/command":
             return 201, {}
@@ -316,6 +317,21 @@ class TestImportAndVerify(Base):
         status, _ = self.run_job(sonarr, now=T0 + 3600)
         self.assertIn("left the queue", status["state"])
 
+    def test_failed_multi_episode_batch_cleans_up_sibling_queue_items(self):
+        """Seen live (Cunk on Cinema S01): E01 died while E02 and E03 sat at importPending."""
+        singles = [release(f"Succession.S01E{n:02d}.1080p.x265", 1.2 * GB, 25, episodes=[n]) for n in range(1, 11)]
+        sonarr = FakeSonarr(singles)
+        self.run_job(sonarr, now=T0)
+        self.assertEqual(len(sonarr.queue), 10)
+        sonarr.queue = [dict(q, trackedDownloadState="importPending") for q in sonarr.queue if q["id"] != 1]
+        status, doc = self.run_job(sonarr, now=T0 + 3600)
+        self.assertIn("left the queue", status["state"])
+        self.assertIsNone(doc.state["compact"]["inflight"])
+        self.assertEqual(sonarr.queue, [], "all 9 surviving sibling queue holds were cleaned up")
+        deletes = [c[1] for c in sonarr.calls if c[0] == "DELETE"]
+        self.assertEqual(len(deletes), 9)
+        self.assertTrue(all("blocklist=false" in d and "skipRedownload=true" in d for d in deletes))
+
     def test_import_held_when_files_do_not_match(self):
         sonarr = self.start()
         sonarr.complete(PACK["title"], range(1, 10), 1.75 * GB)       # E10 missing from the download
@@ -408,6 +424,7 @@ class FakeRadarr:
         if path.startswith("/api/v3/queue?"):
             return 200, {"records": copy.deepcopy(self.queue)}
         if path.startswith("/api/v3/manualimport?"):
+            assert "seriesId=" not in path, "Sonarr v4 scans the library folder instead of downloadId when seriesId is passed"
             return 200, copy.deepcopy(self.manual)
         if path == "/api/v3/command":
             return 201, {}

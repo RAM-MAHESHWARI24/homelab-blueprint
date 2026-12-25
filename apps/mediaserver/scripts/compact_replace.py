@@ -510,11 +510,15 @@ class CompactJob:
         if inf.get("app") == "radarr":
             return self.manual_import_movie(inf, rel, series, record)
         did = record.get("downloadId")
-        items = self.get(f"/api/v3/manualimport?downloadId={did}&seriesId={inf['series_id']}&filterExistingFiles=false") or []
+        # Never pass seriesId alongside downloadId in Sonarr v4: ManualImportController checks
+        # seriesId first and scans the existing library folder instead of the download folder.
+        items = self.get(f"/api/v3/manualimport?downloadId={did}&filterExistingFiles=false") or []
         videos = [f for f in items if is_video_non_sample(str(f.get("path") or ""))]
         mapped: Dict[int, Dict[str, Any]] = {}
         problems = []
         for f in videos:
+            if (f.get("series") or {}).get("id") not in (None, inf["series_id"]):
+                problems.append(f"{Path(str(f.get('path'))).name}: mapped to another series")
             eps = [e for e in f.get("episodes") or [] if e.get("seasonNumber") == inf["season"]]
             if not eps or len(eps) != len(f.get("episodes") or []):
                 problems.append(f"{Path(str(f.get('path'))).name}: episodes not mapped to season {inf['season']}")
@@ -638,7 +642,30 @@ class CompactJob:
         self.d.audit(dict(base, action="better_done", detail=change))
         return {"state": f"{inf['title']}: replaced with the chosen copy ({change})"}
 
+    def _cleanup_siblings(self, inf: Dict[str, Any]) -> None:
+        """Remove un-imported sibling queue items when a multi-release batch aborts, so completed
+        episodes held as 'Not an upgrade' are never orphaned in the queue."""
+        app = inf.get("app", "sonarr")
+        arr = self.arr(app)
+        if arr is None:
+            return
+        unknown = "includeUnknownMovieItems" if app == "radarr" else "includeUnknownSeriesItems"
+        queue = (self.get(f"/api/v3/queue?page=1&pageSize=1000&{unknown}=false", app=app) or {}).get("records") or []
+        seen_ids = set()
+        for rel in inf.get("releases") or []:
+            if rel.get("imported") or rel.get("import_sent"):
+                continue
+            for r in self.queue_records(queue, inf, rel):
+                qid = r.get("id")
+                if qid is not None and qid not in seen_ids:
+                    seen_ids.add(qid)
+                    arr.request_json(
+                        f"/api/v3/queue/{qid}?removeFromClient=true&blocklist=false&skipRedownload=true",
+                        method="DELETE",
+                    )
+
     def fail(self, inf: Dict[str, Any], rec: Dict[str, Any], why: str) -> Dict[str, Any]:
+        self._cleanup_siblings(inf)
         if inf.get("chosen"):
             rec.update(result="failed: " + why, updated=self.d.now)
             self.state["inflight"] = None

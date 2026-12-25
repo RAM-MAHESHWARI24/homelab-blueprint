@@ -552,8 +552,11 @@ class FakeArr:
         }
         self.db["qualityprofile"][1]["formatItems"] = [{"format": 1, "name": "Hindi Audio", "score": 50000},
                                                       {"format": 3, "name": "My Own Format", "score": 25}]
+        mm_init = {"id": 1, "recycleBin": "", "recycleBinCleanupDays": 7}
+        if name == "sonarr":
+            mm_init.update({"createEmptySeriesFolders": False, "deleteEmptyFolders": True})
         self.config = {"config/indexer": {"id": 1, "whitelistedHardcodedSubs": "", "allowHardcodedSubs": False},
-                       "config/mediamanagement": {"id": 1, "recycleBin": "", "recycleBinCleanupDays": 7},
+                       "config/mediamanagement": mm_init,
                        "config/downloadclient": {"id": 1, "enableCompletedDownloadHandling": True, "autoRedownloadFailed": True,
                                                  "autoRedownloadFailedFromInteractiveSearch": False},
                        "config/host": host_config()}
@@ -609,6 +612,7 @@ class FakeArr:
             self.config[path] = copy.deepcopy(data)
             return 202, data
         if path == "qualitydefinition/update":
+            assert len(data) == len(self.db["qualitydefinition"]), "Sonarr v4 ignores partial subsets on qualitydefinition/update"
             byid = {d["id"]: d for d in data}
             self.db["qualitydefinition"] = [copy.deepcopy(byid.get(d["id"], d)) for d in self.db["qualitydefinition"]]
             return 202, data
@@ -720,15 +724,19 @@ class TestApplyCheckMigrate(unittest.TestCase):
         radarr_fields = {f["name"]: f["value"] for f in radarr_meta["fields"]}
         self.assertTrue(radarr_fields["movieMetadata"])
         self.assertFalse(radarr_fields["useMovieNfo"])
-        self.assertTrue(radarr_fields["movieMetadataURL"])
+        self.assertFalse(radarr_fields["movieMetadataURL"])
         self.assertTrue(radarr_fields["movieImages"])
         self.assertEqual(radarr_fields["movieMetadataLanguage"], 1, "metadata language is preserved")
 
         sonarr_meta = next(m for m in self.sonarr.db["metadata"] if m["implementation"] == "XbmcMetadata")
         self.assertTrue(sonarr_meta["enable"])
         sonarr_fields = {f["name"]: f["value"] for f in sonarr_meta["fields"]}
+        self.assertFalse(sonarr_fields["seriesMetadataUrl"])
+        self.assertFalse(sonarr_fields["seriesMetadataEpisodeGuide"])
         self.assertTrue(sonarr_fields["episodeMetadata"])
         self.assertTrue(sonarr_fields["episodeImages"])
+        self.assertTrue(self.sonarr.config["config/mediamanagement"]["createEmptySeriesFolders"])
+        self.assertFalse(self.sonarr.config["config/mediamanagement"]["deleteEmptyFolders"])
         self.assertFalse(any(i["quality"]["name"].endswith("720p") for i in top["items"]), "Compact is 1080p only")
         family = next(p for p in self.sonarr.db["qualityprofile"] if p["name"] == FAMILY)
         self.assertEqual((family["minFormatScore"], family["cutoffFormatScore"]), (1400, 4000))

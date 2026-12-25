@@ -225,6 +225,34 @@ class TestStuckRules(Base):
         self.checks(qbit, {"radarr": radarr}, T0, 7)
         self.assertIn("blocklist=true", radarr.deletes()[0][1])
 
+    def test_orphaned_not_an_upgrade_is_discarded_unless_compact_owns_it(self):
+        """Seen live (Quantum of Solace, Cunk on Cinema): a lower-scored finished download sits
+        at importPending 'Not a Custom Format upgrade' forever unless CompactJob owns it."""
+        qbit = FakeQbit([torrent("nu", state="stoppedUP", progress=1.0)])
+        msg = [{"title": "Film.mkv", "messages": ["Not a Custom Format upgrade for existing movie file(s)."]}]
+        radarr = FakeArr([record(1, "nu", movie=108, state="importPending", messages=msg)])
+        dd.write_json(self.dir / "state.json", {"created": T0 - 10 * 86400,
+                                                "compact": {"inflight": {"app": "radarr", "movie_id": 108}}})
+        self.checks(qbit, {"radarr": radarr}, T0, 8)
+        self.assertEqual(radarr.deletes(), [])
+        state = dd.read_json(self.dir / "state.json", {})
+        state["compact"]["inflight"] = None
+        dd.write_json(self.dir / "state.json", state)
+        self.checks(qbit, {"radarr": radarr}, T0 + 9 * H, 7)
+        self.assertEqual(len(radarr.deletes()), 1)
+        self.assertIn("blocklist=false&skipRedownload=true", radarr.deletes()[0][1])
+
+    def test_pack_with_another_file_still_to_import_is_not_discarded(self):
+        """One episode of a pack is not an upgrade, another waits for a manual import: keep the pack."""
+        old = "Not an upgrade for existing episode file(s)."
+        missing = {"title": "Show.S01", "messages": ["One or more episodes expected in this release were not imported or missing from the release"]}
+        held = [{"title": "Show.S01E01.mkv", "messages": [old]}, missing]
+        mixed = held + [{"title": "Show.S01E02.mkv", "messages": ["Unable to determine if file is a sample"]}]
+        for messages, expected in ((mixed, False), (held, True), ([missing], False), ([], False)):
+            with self.subTest(messages=messages):
+                rec = record(1, "pk", series=5, season=1, state="importPending", messages=messages)
+                self.assertEqual(dd.not_an_upgrade_hold(rec), expected)
+
 
 class TestSafetyRails(Base):
     def test_watch_only_changes_nothing_and_logs_once(self):

@@ -69,11 +69,11 @@
       "fields": {
         "movieMetadata": true,
         "useMovieNfo": false,
-        "movieMetadataURL": true,
+        "movieMetadataURL": false,
         "addCollectionName": true,
         "movieImages": true
       },
-      "why": "Write local <filename>.nfo, TMDb/IMDb links, posters and fanart inside each movie folder so Kodi and Nova Video Player read local metadata without scraping online."
+      "why": "Write pure offline XML <filename>.nfo, posters and fanart inside each movie folder (no trailing scraper URLs) so Kodi and Nova Video Player import 100% offline."
     }
   },
   "sonarr": {
@@ -84,6 +84,12 @@
       "recycleBinCleanupDays": {
         "set": 7,
         "when_recycle_bin_set_by_pack": true
+      },
+      "createEmptySeriesFolders": {
+        "set": true
+      },
+      "deleteEmptyFolders": {
+        "set": false
       }
     },
     "config/downloadclient": {
@@ -123,15 +129,15 @@
       "enable": true,
       "fields": {
         "seriesMetadata": true,
-        "seriesMetadataEpisodeGuide": true,
-        "seriesMetadataUrl": true,
+        "seriesMetadataEpisodeGuide": false,
+        "seriesMetadataUrl": false,
         "episodeMetadata": true,
         "episodeImageThumb": true,
         "seriesImages": true,
         "seasonImages": true,
         "episodeImages": true
       },
-      "why": "Write tvshow.nfo, episode <filename>.nfo, series/season posters and episode thumbs so Kodi and Nova Video Player read local metadata only."
+      "why": "Write pure offline XML tvshow.nfo, episode <filename>.nfo, series/season posters and episode thumbs (no trailing scraper URLs or online episodeguide) so Kodi and Nova Video Player import 100% offline."
     }
   },
   "prowlarr": {
