@@ -30,7 +30,7 @@ Tailscale connects two devices directly when it can. When neither router lets a 
 2. **Get a direct connection.** Either of these is enough:
    - **A port forward:** enable UPnP or forward UDP `41641` to the server. This only works if the router's WAN address (on its status page) is the same as the public address `tailscale netcheck` shows on the server. If they differ, the provider runs carrier-grade NAT; ask it for a public IPv4 address.
    - **IPv6 at both ends:** `tailscale netcheck` must say `IPv6: yes` on the server and on the client. If the server says no, look for an IPv6 setting on its router.
-3. **If it stays relayed, use BBR congestion control on the server.** It recovers faster after each pause on a slow, distant link. Measured over the relay above, alternating both settings: 64 KB sequential reads went from 0.7–1.2 to 1.9 MB/s, and a seek plus the first 1 MB from 0.6–1.4 to about 0.45 seconds. It applies to every outgoing TCP connection of the server, so the installer does not set it:
+3. **If it stays relayed, use BBR congestion control on the server.** It recovers faster after each pause on a slow, distant link. Measured over the relay above in two rounds that alternated both settings: a seek plus the first 1 MB went from 0.6–1.8 to about 0.45–0.5 seconds both times. Sequential 64 KB reads improved in one round (0.7–1.2 to 1.9 MB/s) and not in the other (about 1.5 MB/s either way), so expect faster seeking rather than more bandwidth. It applies to every outgoing TCP connection of the server, so the installer does not set it:
    ```bash
    echo tcp_bbr | sudo tee /etc/modules-load.d/homelab-bbr.conf
    sudo tee /etc/sysctl.d/98-homelab-tcp-latency.conf <<'EOT'
