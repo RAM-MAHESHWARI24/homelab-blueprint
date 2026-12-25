@@ -32,7 +32,7 @@ from core import updates
 
 updates_bp = Blueprint("updates", __name__)
 
-APP_VERSION = "2.3.0"
+APP_VERSION = "2.4.0"
 _SEMVER_TAG_RE = re.compile(r"^v?\d+\.\d+\.\d+$")
 _STATUS_TTL = 60.0
 

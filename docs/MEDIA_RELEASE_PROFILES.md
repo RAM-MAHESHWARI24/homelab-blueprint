@@ -107,14 +107,14 @@ Size limits are global in each app (shared by every profile), in MB per minute; 
 
 | Quality | Radarr min / preferred / max | Two-hour film | Sonarr min / preferred / max | 50-minute episode |
 | :--- | :--- | :--- | :--- | :--- |
-| Bluray-1080p | 12 / 40 / 75 | 1.4–9.0 GB | 6 / 22 / 45 | 0.3–2.25 GB |
-| WEBDL-1080p | 12 / 35 / 75 | 1.4–9.0 GB | 5 / 18 / 40 | 0.25–2.0 GB |
-| WEBRip-1080p | 12 / 35 / 70 | 1.4–8.4 GB | 5 / 15 / 35 | 0.25–1.75 GB |
-| HDTV-1080p (untagged) | 12 / 30 / 65 | 1.4–7.8 GB | 4 / 15 / 35 | 0.2–1.75 GB |
+| Bluray-1080p | 12 / 40 / 75 | 1.4–9.0 GB | 6 / 22 / 90 | 0.3–4.5 GB |
+| WEBDL-1080p | 12 / 35 / 75 | 1.4–9.0 GB | 5 / 18 / 85 | 0.25–4.25 GB |
+| WEBRip-1080p | 12 / 35 / 70 | 1.4–8.4 GB | 5 / 15 / 75 | 0.25–3.75 GB |
+| HDTV-1080p (untagged) | 12 / 30 / 65 | 1.4–7.8 GB | 4 / 15 / 75 | 0.2–3.75 GB |
 | Bluray-720p | 6 / 20 / 40 | 0.7–4.8 GB | 3 / 10 / 22 | 0.15–1.1 GB |
 | WEBDL / WEBRip-720p | 6 / 18 / 35 | 0.7–4.2 GB | 3 / 10 / 22 | 0.15–1.1 GB |
 
-The maximum leaves room for two audio tracks and blocks remux-sized files; the minimum stops sub-1.5 Mbit/s "1080p". The 720p rows only matter for `1080p Family`; `1080p Compact` takes no 720p.
+The maximum leaves room for two audio tracks and release-day H.264 streaming 1080p WEB-DLs (typically 3.5–4.5 GB per hour before compact HEVC encodes appear, which the [Download Doctor's compact job](DOWNLOAD_DOCTOR.md#compact-replacement-of-oversized-tv) shrinks afterwards) while still blocking remux-sized files; the minimum stops sub-1.5 Mbit/s "1080p". The 720p rows only matter for `1080p Family`; `1080p Compact` takes no 720p.
 
 ## Choosing and changing your settings
 
@@ -236,7 +236,8 @@ Work down the list:
 6. **"Larger than maximum allowed" / "smaller than minimum".** See [size limits](#size-limits).
 7. **Nothing found at all.** Indexers: Prowlarr → Indexers → Test All. Minimum seeders 4 hides releases with 0–3 seeders; rare titles may need an indexer on the `Live seeders` profile. If only 720p releases with the second language exist, `1080p Family` takes them.
 8. **Grabbed but stuck at 0%.** A dead torrent. Remove it from the app's queue (Activity → Queue → remove, with **Blocklist** and **Search again** ticked), never directly in qBittorrent, so the app blocklists it and picks the next release.
-9. **Profiles look wrong again.** Something else changed them: the Release Profiles card (or `profiles check`) lists the differences; look for another sync tool on the server.
+9. **"Unknown Series" on a premiere or book-titled season.** Scene groups sometimes release a new season under a book or subtitle (for example *Harry Potter and the Philosopher's Stone* instead of *Harry Potter*) before TheXEM / Sonarr's scene-mapping service adds the alias. Note also that Sonarr's Calendar converts US evening broadcast times (such as 8:00 PM EST) into your local timezone (6:30 AM IST the next calendar day); an "Unaired" badge on the calendar never blocks Sonarr from grabbing an early streaming drop once the title and size limits match.
+10. **Profiles look wrong again.** Something else changed them: the Release Profiles card (or `profiles check`) lists the differences; look for another sync tool on the server.
 
 ## Seeding and qBittorrent
 
