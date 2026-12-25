@@ -39,6 +39,7 @@ A module's `.github/workflows/ci.yml` does nothing inside the monorepo, because 
    | [`setup/installer/deployer.py`](../setup/installer/deployer.py) | `BLUEPRINT_VERSION` |
    | [`setup/server.py`](../setup/server.py) | the `version` in the wizard's `/api/health` reply |
    | [`apps/control-hub/server.py`](../apps/control-hub/server.py) | the `version` in the Control Hub's `/api/health` reply |
+   | [`apps/control-hub/widgets/updates.py`](../apps/control-hub/widgets/updates.py) | `APP_VERSION` |
    | [`apps/control-hub/docs/openapi.yaml`](../apps/control-hub/docs/openapi.yaml) | `info.version` and the health example |
    | [`apps/control-hub/README.md`](../apps/control-hub/README.md) | the release badge |
 
