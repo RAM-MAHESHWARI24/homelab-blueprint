@@ -59,7 +59,7 @@ On one server behind Excitel's carrier-grade NAT, with the laptop on Airtel, thi
    sudo systemd-run --unit=tailscale-port-apply --on-active=3s systemctl restart tailscaled
    ```
 3. **Test from the client:** `tailscale ping <server>` should end with an address and `:3478` instead of `DERP`.
-4. **Keep it or let it go.** To keep the new port, cancel the undo within the 10 minutes: `sudo systemctl stop tailscale-port-undo.timer`. If it did not help, do nothing and the old port comes back.
+4. **Keep it or let it go.** To keep the new port, cancel the undo within the 10 minutes: `sudo systemctl stop tailscale-port-undo.timer`. If it did not help, do nothing and the timer restores the old port. When this was first used, the timer was armed but cancelled, so the restore itself has not been seen to run; have another way to reach the server if you can.
 
 Other devices learn the new port by themselves. If you forward a port to Tailscale or allow it in a firewall, change that rule to `3478` too.
 

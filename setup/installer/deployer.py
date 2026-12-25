@@ -56,7 +56,7 @@ from .host import (
 from .manifest import InstallManifest
 from .release_prefs import normalize_release_prefs
 
-BLUEPRINT_VERSION = "2.4.0"
+BLUEPRINT_VERSION = "2.4.1"
 
 # Accepted module ids and legacy aliases coming from older configs / the UI.
 MODULE_ALIASES = {
