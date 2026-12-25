@@ -84,6 +84,8 @@ Find the most efficient entry point based on your current task:
 
 * **[Storage Architecture & 0-I/O Hardlinks](STORAGE_AND_HARDLINKS.md)**
   * *Why it matters:* Explains how a single `/data` ext4 mount enables instantaneous, zero-disk-space hardlinks between qBittorrent and Radarr/Sonarr, preventing disk thrashing and duplicate storage.
+* **[Media Library Linking, Hygiene & Space Optimization](MEDIA_LIBRARY_INTEGRITY.md)**
+  * *Why it matters:* Explains why unlinked/orphaned folders happen (folder format drift, tinyMediaManager/NFO writers, manual drops, bonus featurettes), how to re-link them without re-downloading, and guardrails to prevent it.
 * **[Docker Permissions: PUID, PGID & Umask](DOCKER_PERMISSIONS_PUID_PGID.md)**
   * *Why it matters:* Definitive guide to user mapping (`PUID=1000`, `PGID=1000`), `umask 002`, and avoiding `Permission Denied` errors across shared container volumes.
 * **[Port Bindings & Network Matrix](PORT_BINDINGS_AND_CONFLICTS.md)**

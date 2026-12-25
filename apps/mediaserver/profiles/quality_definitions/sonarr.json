@@ -5,22 +5,22 @@
     "Bluray-1080p": {
       "min": 6,
       "preferred": 22,
-      "max": 45
+      "max": 90
     },
     "WEBDL-1080p": {
       "min": 5,
       "preferred": 18,
-      "max": 40
+      "max": 85
     },
     "WEBRip-1080p": {
       "min": 5,
       "preferred": 15,
-      "max": 35
+      "max": 75
     },
     "HDTV-1080p": {
       "min": 4,
       "preferred": 15,
-      "max": 35
+      "max": 75
     },
     "Bluray-720p": {
       "min": 3,

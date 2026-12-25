@@ -52,6 +52,9 @@ NEW_BYTES = 1 << 20          # progress that resets the strikes
 SEEDING_STATES = {"uploading", "stalledUP", "pausedUP", "stoppedUP", "queuedUP", "forcedUP", "checkingUP"}
 DEFAULT_CATEGORIES = {"radarr": "radarr", "sonarr": "tv-sonarr"}
 PERMANENT_IMPORT_PHRASES = ("no files found are eligible", "sample", "no audio tracks")
+NOT_UPGRADE_PHRASES = ("not a custom format upgrade", "not an upgrade for existing")
+# Said next to a not-an-upgrade file without meaning that something is still waiting to be imported.
+NOTHING_TO_IMPORT_PREFIXES = ("one or more episodes expected", "sample")
 
 # reason -> (patience, action). Patience is awake seconds in the bad state.
 RULES: Dict[str, Tuple[int, str]] = {
@@ -61,6 +64,7 @@ RULES: Dict[str, Tuple[int, str]] = {
     "crawling": (24 * HOUR, "replace"),         # more than 3 days left
     "client_error": (1 * HOUR, "remove"),       # error / missingFiles: remove without blocklist, search
     "import_blocked": (6 * HOUR, "replace"),    # finished, but the app can never import it
+    "not_an_upgrade": (6 * HOUR, "discard"),    # finished lower-scored duplicate not owned by CompactJob
     "queued": (24 * HOUR, "alert"),             # a configuration problem, not a bad release
 }
 REANNOUNCE_AFTER = 1 * HOUR
@@ -197,10 +201,28 @@ def permanent_import_block(record: Dict[str, Any]) -> bool:
     return any(p in combined for p in PERMANENT_IMPORT_PHRASES)
 
 
-def classify(t: Dict[str, Any], record: Dict[str, Any]) -> Optional[str]:
+def not_an_upgrade_hold(record: Dict[str, Any]) -> bool:
+    """True when the app keeps better files and nothing else in the download could still be imported."""
+    if str(record.get("trackedDownloadState") or "").lower() not in ("importpending", "importblocked"):
+        return False
+    held = False
+    for block in record.get("statusMessages") or []:
+        if not isinstance(block, dict):
+            continue
+        texts = [str(m).strip().lower() for m in block.get("messages") or [block.get("title") or ""]]
+        if any(p in text for text in texts for p in NOT_UPGRADE_PHRASES):
+            held = True
+        elif not all(text.startswith(NOTHING_TO_IMPORT_PREFIXES) for text in texts):
+            return False   # another file waits for something else, for example a manual import
+    return held
+
+
+def classify(t: Dict[str, Any], record: Dict[str, Any], *, compact_owned: bool = False) -> Optional[str]:
     """The bad state a managed torrent is in, or None when it is healthy (section 8.2)."""
     if permanent_import_block(record):
         return "import_blocked"
+    if not compact_owned and not_an_upgrade_hold(record):
+        return "not_an_upgrade"
     state = str(t.get("state") or "")
     if float(t.get("progress") or 0) >= 1 or state in SEEDING_STATES:
         return None
@@ -333,6 +355,17 @@ class Doctor:
             return f"only {int(transfer.get('dht_nodes') or 0)} DHT nodes"
         return None
 
+    def _compact_owns(self, app: str, records: List[Dict[str, Any]]) -> bool:
+        """True while CompactJob has an active inflight replacement for this movie or series."""
+        inf = (self.state.get("compact") or {}).get("inflight")
+        if not isinstance(inf, dict):
+            return False
+        if app == "radarr" and inf.get("app") == "radarr":
+            return any(r.get("movieId") == inf.get("movie_id") for r in records)
+        if app == "sonarr" and inf.get("app", "sonarr") == "sonarr":
+            return any(r.get("seriesId") == inf.get("series_id") for r in records)
+        return False
+
     def managed(self, torrents: List[Dict[str, Any]]) -> Tuple[Dict[str, Dict[str, Any]], Dict[str, Tuple[str, List[Dict[str, Any]]]], List[str]]:
         """Torrents an app owns: (torrents by hash, hash -> (app, queue records)), plus problems."""
         owned: Dict[str, Tuple[str, List[Dict[str, Any]]]] = {}
@@ -381,11 +414,12 @@ class Doctor:
             tags = {x.strip().lower() for x in str(t.get("tags") or "").split(",")}
             if "keep" in tags or h in protect:
                 continue
+            compact_owned = self._compact_owns(app, records)
             if t.get("private"):
-                if classify(t, records[0]):
+                if classify(t, records[0], compact_owned=compact_owned):
                     status["problems"].append({"title": title, "app": app, "reason": "private", "action": "skipped (private tracker)"})
                 continue
-            reason = classify(t, records[0])
+            reason = classify(t, records[0], compact_owned=compact_owned)
             if reason is None:
                 healthy_now.append(h)
                 continue
@@ -459,15 +493,15 @@ class Doctor:
             return "alert"
         if self.watch_only and entry.get("would_done"):
             return f"would {action}"   # logged once; shown in the status until it recovers
-        real = [x for x in self._recent(ITEM_WINDOW, key) if not x.get("would")]
-        if len(real) >= ITEM_CAP:
+        real = [x for x in self._recent(ITEM_WINDOW, key) if not x.get("would") and x.get("action") != "discard"]
+        if action != "discard" and len(real) >= ITEM_CAP:
             if not entry.get("attention"):
                 self.alert("needs_attention", f"{title}: replaced {ITEM_CAP} times in 7 days; no healthy release found")
                 self.audit(dict(base, action="needs_attention"))
                 entry["attention"] = True
             return "needs attention"
         done_today = len([x for x in self._recent(DAY) if bool(x.get("would")) == self.watch_only])
-        done_run = len([c for c in self.calls if c.get("action") in ("replace", "remove", "would_replace", "would_remove")])
+        done_run = len([c for c in self.calls if c.get("action") in ("replace", "remove", "discard", "would_replace", "would_remove", "would_discard")])
         if done_run >= LIMIT_PER_RUN or done_today >= LIMIT_PER_DAY:
             return "waiting (rate limit)"
         if self.watch_only:
@@ -476,7 +510,7 @@ class Doctor:
                                           "action": action, "would": True})
             self.audit(dict(base, action=f"would_{action}"))
             return f"would {action}"
-        ok, detail = self.remove(self.arrs[app], records, blocklist=action == "replace")
+        ok, detail = self.remove(self.arrs[app], records, blocklist=action == "replace", skip_redownload=action == "discard")
         if ok:
             self.state["history"].append({"ts": self.now, "key": key, "title": title, "app": app, "reason": entry["reason"],
                                           "action": action})
@@ -485,10 +519,11 @@ class Doctor:
         return action if ok else "failed"
 
     @staticmethod
-    def remove(arr: Any, records: List[Dict[str, Any]], blocklist: bool) -> Tuple[bool, str]:
-        """Through the app's queue: removes from qBittorrent, blocklists, searches again (8.1).
+    def remove(arr: Any, records: List[Dict[str, Any]], blocklist: bool, skip_redownload: bool = False) -> Tuple[bool, str]:
+        """Through the app's queue: removes from qBittorrent, optionally blocklists and searches again (8.1).
         A season pack is several records sharing one download: one bulk call, one search."""
-        query = f"removeFromClient=true&blocklist={'true' if blocklist else 'false'}&skipRedownload=false"
+        query = (f"removeFromClient=true&blocklist={'true' if blocklist else 'false'}"
+                 f"&skipRedownload={'true' if skip_redownload else 'false'}")
         ids = [r["id"] for r in records]
         if len(ids) == 1:
             st, body = arr.request_json(f"/api/v3/queue/{ids[0]}?{query}", method="DELETE")
@@ -500,7 +535,7 @@ class Doctor:
         recent = self._recent(DAY)
         counts: Dict[str, int] = {}
         for h in self._recent(ITEM_WINDOW):
-            if not h.get("would"):
+            if not h.get("would") and h.get("action") != "discard":
                 counts[h["key"]] = counts.get(h["key"], 0) + 1
         status.update({
             "actions_24h": len([h for h in recent if not h.get("would")]),

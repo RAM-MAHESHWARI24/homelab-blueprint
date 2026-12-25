@@ -4,6 +4,26 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [2.4.0] - 2026-12-25
+
+### Added
+- **Control Hub: unlinked media detector & alert (`unlinked_media`).** `homelab-storage-ops scan` and `apps/control-hub/core/unlinked_media.py` cross-check `/mnt/hdd/data/media/{movies,tv}` against Radarr and Sonarr to detect folder rename drift (`Folder Rename Drift`), untracked title drops, unimported bonus videos/samples (`Extra / Untracked Videos`), loose videos, and `.deletedByTMM/` leftovers. Surfaced via `GET /api/media/unlinked`, `/api/storage/overview` (`unlinked`), a new **Unlinked Media & Library Hygiene** panel under **System → Storage Breakdown**, and the `unlinked_media` alert rule.
+- **Release profile pack: enforce pure offline XML Kodi/Nova metadata (`Kodi (XBMC) / Emby`).** Added `metadata` rules in `apps/mediaserver/profiles/settings.json` and `wire_arr.py` so Radarr and Sonarr write standalone XML `.nfo` files (`movieMetadataURL`, `seriesMetadataUrl`, and `seriesMetadataEpisodeGuide` off—preventing Kodi Combination-NFO internet scraping and trailing-URL XML parse errors in Nova Video Player) alongside local posters, fanart, season posters, and episode thumbnails. Also enforces `createEmptySeriesFolders: true` and `deleteEmptyFolders: false` in Sonarr so newly added shows immediately receive `tvshow.nfo` and series artwork.
+- **Download Doctor: auto-discard orphaned `"Not a Custom Format upgrade"` queue holds.** `download_doctor.py --job stuck` now removes completed lower-scored duplicates sitting at `importPending` / `importBlocked` (`"Not a Custom Format upgrade"`) for more than 6 awake hours when no active `CompactJob` owns them and no other file in the download is still waiting to be imported (`removeFromClient=true&blocklist=false&skipRedownload=true`), without counting against the 3-strike `needs_attention` cap.
+
+### Changed
+- **Release profile pack: raised Sonarr 1080p maximum size limits (`90 / 85 / 75 / 75` MB/min).** Keeps `preferred` compact targets (`22 / 18 / 15 / 15` MB/min) unchanged so compact HEVC releases win whenever available, while allowing 3.5–4.5 GB/hr release-day 1080p H.264 streaming WEB-DLs to grab immediately and be shrunk later by `Download Doctor --job compact`.
+- **Samba share template (`system/networking/homelab-shares.conf.example`): zero-copy `sendfile` & async I/O.** Enabled `use sendfile = yes`, `aio read size = 1`, and `aio write size = 1` on `[Media]` and `[Photos]` for lower copying overhead on the server. It does not speed up playback that is limited by the network.
+
+### Fixed
+- **Download Doctor compact replacement (`compact_replace.py`): Sonarr v4 `manualimport` `&seriesId=` bug.** Passing `seriesId` alongside `downloadId` caused Sonarr v4's `ManualImportController` to scan the existing series library folder instead of the downloaded torrent folder, falsely failing single-episode compact imports with episode-count mismatches. `manual_import()` now queries `downloadId` alone and verifies each file's mapped series ID.
+- **Download Doctor compact replacement (`compact_replace.py`): sibling cleanup on failed multi-episode batches.** When one episode in a multi-episode compact batch fails or leaves the queue, `_cleanup_siblings()` now removes un-imported sibling queue items (`blocklist=false&skipRedownload=true`) instead of abandoning them at `importPending`.
+- **Release profile pack (`wire_arr.py`): Sonarr v4 `PUT qualitydefinition/update` persistence.** `profiles apply` now sends the full merged quality-definition array rather than only modified entries, fixing silent no-op `HTTP 202` responses in Sonarr v4.
+
+### Documentation
+- Added [Media Library Linking, Hygiene & Space Optimization Guide](docs/MEDIA_LIBRARY_INTEGRITY.md) (cross-linked from [docs/README.md](docs/README.md), [STORAGE_AND_HARDLINKS.md](docs/STORAGE_AND_HARDLINKS.md), and [SMB_PLAYBACK_WITH_NOVA.md](docs/SMB_PLAYBACK_WITH_NOVA.md)) covering root causes of unlinked/orphaned media folders, non-destructive `*arr` path recovery, space optimization workflows, and single-writer prevention guardrails.
+- Updated [Networking: Tailscale & Samba](docs/NETWORKING_TAILSCALE_SAMBA.md), [Playing over SMB with Nova Video Player](docs/SMB_PLAYBACK_WITH_NOVA.md), [Release Profiles](docs/MEDIA_RELEASE_PROFILES.md), and [Download Doctor](docs/DOWNLOAD_DOCTOR.md) with guidance on Tailscale relays (including measured BBR tuning for SMB) and overlapping subnets, Samba `sendfile`/`aio` and `server multi channel support` notes, pure offline XML NFO rules, and scene-title / timezone air-date diagnostics.
+
 ## [2.3.0] - 2026-12-15
 
 ### Added

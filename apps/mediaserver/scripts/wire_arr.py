@@ -885,7 +885,11 @@ class PackRunner:
         updated, notes = pp.quality_definition_changes(self.pack, app, live)
         if not updated:
             return []
-        return [Action(app, "update size limits", notes, run=lambda a=arr, u=updated: self._ok(*a.put("qualitydefinition/update", u)))]
+        # Sonarr v4 returns HTTP 202 without persisting when given a partial subset on
+        # PUT qualitydefinition/update; always send the full merged definition array.
+        by_id = {d["id"]: d for d in updated}
+        full = [by_id.get(d["id"], d) for d in live]
+        return [Action(app, "update size limits", notes, run=lambda a=arr, u=full: self._ok(*a.put("qualitydefinition/update", u)))]
 
     def _plan_profiles(self, app: str, arr: "Arr") -> List[Action]:
         live_profiles = self._get_list(arr, "qualityprofile")
@@ -939,14 +943,23 @@ class PackRunner:
                     actions.append(Action(app, "whitelist soft-subtitle tags (ESub, MSub, EngSub)",
                                           [f"whitelisted hardcoded subs: '{cur.get('whitelistedHardcodedSubs') or ''}' -> '{want}'"],
                                           run=lambda a=arr, p=payload: self._ok(*a.put("config/indexer", p)), required=False))
-        mm = cfg.get("config/mediamanagement", {}).get("recycleBin")
-        if mm:
-            cur = self._get_obj(arr, "config/mediamanagement")
-            if cur is not None and not (cur.get("recycleBin") or "").strip():
-                payload = dict(cur, recycleBin=mm["if_empty"], **mm.get("also", {}))
-                actions.append(Action(app, f"recycle bin {mm['if_empty']}",
-                                      ["upgrades and deletions go to the recycle bin (same filesystem, instant move)"],
-                                      run=lambda a=arr, p=payload: self._set_recycle_bin(a, p), required=False))
+        mm_cfg = cfg.get("config/mediamanagement", {})
+        mm = mm_cfg.get("recycleBin")
+        mm_cur = self._get_obj(arr, "config/mediamanagement") if mm_cfg else None
+        if mm and mm_cur is not None and not (mm_cur.get("recycleBin") or "").strip():
+            payload = dict(mm_cur, recycleBin=mm["if_empty"], **mm.get("also", {}))
+            actions.append(Action(app, f"recycle bin {mm['if_empty']}",
+                                  ["upgrades and deletions go to the recycle bin (same filesystem, instant move)"],
+                                  run=lambda a=arr, p=payload: self._set_recycle_bin(a, p), required=False))
+            mm_cur = payload
+        if mm_cur is not None:
+            want_mm = {k: v["set"] for k, v in mm_cfg.items()
+                       if isinstance(v, dict) and "set" in v and not v.get("when_recycle_bin_set_by_pack") and k in mm_cur}
+            mm_diffs = [f"{k}: {mm_cur.get(k)} -> {v}" for k, v in want_mm.items() if mm_cur.get(k) != v]
+            if mm_diffs:
+                payload = dict(mm_cur, **want_mm)
+                actions.append(Action(app, "keep series folders for offline tvshow.nfo and artwork", mm_diffs,
+                                      run=lambda a=arr, p=payload: self._ok(*a.put("config/mediamanagement", p)), required=False))
         redownload = cfg.get("config/downloadclient")
         if redownload:
             cur = self._get_obj(arr, "config/downloadclient")
@@ -961,6 +974,7 @@ class PackRunner:
         actions += self._plan_blackhole(app, arr, cfg.get("downloadclient"))
         actions += self._plan_availability(app, arr, cfg.get("movie"))
         actions += self._plan_login_required(app, arr, cfg.get("config/host"))
+        actions += self._plan_metadata(app, arr, cfg.get("metadata"))
         delay = cfg.get("delayprofile")
         if delay:
             profiles = self._get_list(arr, "delayprofile") or []
@@ -990,6 +1004,37 @@ class PackRunner:
                                       run=lambda a=arr, p=payload: self._ok(*a.put(f"downloadclient/{p['id']}?forceSave=true", p)),
                                       required=False))
         return actions
+
+    def _plan_metadata(self, app: str, arr: "Arr", rule: Optional[Dict[str, Any]]) -> List[Action]:
+        """Keep Kodi (XBMC) / Emby metadata enabled so Radarr/Sonarr own .nfo files and artwork."""
+        if not rule:
+            return []
+        st, consumers = arr.get("metadata")
+        if st != 200 or not isinstance(consumers, list):
+            return []
+        impl = rule.get("implementation") or "XbmcMetadata"
+        cur = next((c for c in consumers if c.get("implementation") == impl), None)
+        if not isinstance(cur, dict):
+            return []
+        want_enable = bool(rule.get("enable", True))
+        want_fields = dict(rule.get("fields") or {})
+        diffs: List[str] = []
+        if bool(cur.get("enable")) != want_enable:
+            diffs.append(f"enable: {bool(cur.get('enable'))} -> {want_enable}")
+        new_fields = []
+        for field in cur.get("fields") or []:
+            if isinstance(field, dict) and field.get("name") in want_fields:
+                target_val = want_fields[field["name"]]
+                if field.get("value") != target_val:
+                    diffs.append(f"{field['name']}: {field.get('value')} -> {target_val}")
+                    field = dict(field, value=target_val)
+            new_fields.append(field)
+        if not diffs:
+            return []
+        payload = dict(cur, enable=want_enable, fields=new_fields)
+        label = rule.get("name") or impl
+        return [Action(app, f"Kodi/Nova metadata ({label}): local .nfo and artwork", diffs,
+                       run=lambda a=arr, p=payload: self._ok(*a.put(f"metadata/{p['id']}", p)), required=False)]
 
     def _plan_availability(self, app: str, arr: "Arr", rule: Optional[Dict[str, Any]]) -> List[Action]:
         """D12: Radarr films whose minimum availability is `tba` wait for the release instead."""

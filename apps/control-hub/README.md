@@ -4,7 +4,7 @@
 > Runs on **< 25 MB RAM** and **< 0.2% CPU** with zero Node.js/npm dependencies.
 
 [![CI](https://github.com/RAM-MAHESHWARI24/control-hub/actions/workflows/ci.yml/badge.svg)](https://github.com/RAM-MAHESHWARI24/control-hub/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/Release-v2.3.0-brightgreen.svg)](https://github.com/RAM-MAHESHWARI24/control-hub/releases)
+[![Version](https://img.shields.io/badge/Release-v2.4.0-brightgreen.svg)](https://github.com/RAM-MAHESHWARI24/control-hub/releases)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![RAM Footprint](https://img.shields.io/badge/RAM-%3C25MB-success.svg)](#performance)
@@ -176,7 +176,8 @@ Accessible via the header button **🤖 AI Copilot** (`btn-open-ai-copilot`), th
 | `GET` | `/api/system/vitals` | Real-time CPU, RAM, Swap, and per-filesystem disk capacity metrics |
 | `GET` | `/api/network/speed` | True Rx/Tx bandwidth deltas for the active NIC and cached Speedtest info |
 | `GET` | `/api/storage/operations` | Real-time disk I/O throughput and SMB/Jellyfin client sessions |
-| `GET` | `/api/storage/overview` | Per-folder usage, 30-day fill forecast, safe cleanup suggestions, and drive SMART health |
+| `GET` | `/api/storage/overview` | Per-folder usage, 30-day fill forecast, safe cleanup suggestions, unlinked media hygiene, and drive SMART health |
+| `GET` | `/api/media/unlinked` | Cross-check `/mnt/hdd/data/media/{movies,tv}` against Radarr & Sonarr for folder rename drift, untracked titles, bonus clips, and `.deletedByTMM` leftovers (`?refresh=1`) |
 | `POST` | `/api/storage/cleanup` | Execute one safe cleanup (`torrents_seeded`, `qbit_logs`, `docker_prune`, `old_dumps`, or `recycle_verified`: the media recycle bin's titles that have a replacement in the library, through the root helper) |
 | `GET` | `/api/downloads/active` | Active qBittorrent downloads, speeds, status, priority, and ETAs |
 | `POST` | `/api/torrents/toggle-all` | Pause/Stop or Resume/Start all torrents (qBittorrent 4.x & 5.x compatible) |

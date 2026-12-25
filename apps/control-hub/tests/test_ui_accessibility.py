@@ -716,6 +716,15 @@ class TestControlHubUiAccessibility(unittest.TestCase):
                         {"device": "sdb", "model": "S930P PRO", "type": "SSD", "size_gb": 238.5, "passed": True, "temp_c": 31, "reallocated_sectors": 0},
                     ],
                 },
+                "unlinked": {
+                    "available": True, "configured": True, "count": 1, "total_bytes": 6240000000,
+                    "items": [
+                        {"key": "drift:movies:Saga Part 1 (2011)", "library": "movies", "kind": "folder_drift",
+                         "category": "Folder Rename Drift", "title": "Saga Part 1 (2011)", "bytes": 6240000000,
+                         "video_count": 1, "file_count": 2, "files": ["Saga Part 1.mkv"],
+                         "hint": "Radarr expects 'Saga Part 1 {tmdb-1}' (0 files). Update movie path and Rescan."},
+                    ],
+                },
             })
 
         cls.app.view_functions["storage_hub.get_storage_overview"] = mock_storage_overview
@@ -1201,7 +1210,7 @@ class TestControlHubUiAccessibility(unittest.TestCase):
             modal = page.locator("#alerts-modal")
             modal.wait_for(state="visible", timeout=5000)
             page.wait_for_selector("#alerts-channels fieldset[data-channel='ntfy']")
-            self.assertEqual(page.locator("#alerts-rules [data-rule]").count(), 18)  # 11 + 7 media pipeline rules
+            self.assertEqual(page.locator("#alerts-rules [data-rule]").count(), 19)  # 11 + 8 media pipeline rules
             self.assertTrue(page.is_visible("#alerts-rule-disk_forecast-days"), "rule options get labelled inputs")
             page.click("#alerts-channels fieldset[data-channel='ntfy'] button:has-text('New topic')")
             topic = page.input_value("#alerts-ntfy-topic")
@@ -1445,6 +1454,7 @@ class TestControlHubUiAccessibility(unittest.TestCase):
                 self.assertIn("~42 days", page.inner_text("#storage-forecast-callout"))
                 self.assertIn("480.20 GB", page.inner_text("#storage-folders-tbody"))
                 self.assertIn("qBittorrent Rotated Logs", page.inner_text("#storage-cleanup-tbody"))
+                self.assertIn("Folder Rename Drift", page.inner_text("#storage-unlinked-tbody"))
                 self._assert_layout_and_touch_targets(page, width, f"system-storage@{width}")
                 self._assert_axe_wcag_aa(page, f"system-storage@{width}x{height}")
                 self.assertEqual(page_errors, [])

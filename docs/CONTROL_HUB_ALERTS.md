@@ -55,6 +55,7 @@ No file editing or SSH is needed.
 | Wrong language on a new import | Info | on | A new import has neither the title's original language nor your second audio language. Imports whose language is unknown are skipped. One message per download. |
 | New import may not play on the TVs | Info | on | A new import is AV1 or Dolby Vision without an HDR fallback. One message per download. |
 | Media disk projected full | Warning | within 30 days | The media folder's growth over the last days (at least 3 days of history) fills it within the set number of days. |
+| Media files unlinked from Radarr or Sonarr | Warning | on | A folder or video file inside `/mnt/hdd/data/media/{movies,tv}` does not match Radarr or Sonarr (folder rename drift, untracked drop, `.deletedByTMM/`, or `>= 50 MB` extra clip). |
 
 Every rule can be switched off, and the numbers (percent, minutes, °C, days) can be changed
 in the Alerts dialog. Press **Save** afterwards.

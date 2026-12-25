@@ -12,18 +12,19 @@ With this setup the TV decodes everything and **the server never transcodes**, s
 
 Nova's own settings change between versions; the names below describe what to look for rather than exact labels.
 
-## 2. Library metadata: NFO files
+## 2. Library metadata: NFO files and artwork
 
-Nova reads `.nfo` files and artwork next to each video, and it can also write its own. Let **Radarr and Sonarr own those files**:
+Radarr and Sonarr generate `.nfo` metadata files and artwork next to every video automatically (`Kodi (XBMC) / Emby` metadata consumer). Let **Radarr and Sonarr own those files**, and configure your players (`Nova Video Player` and `Kodi`) to **read local `.nfo` and thumbnails only** instead of scraping online:
 
-| Where | Setting |
-| :--- | :--- |
-| Sonarr → Settings → Metadata → Kodi (XBMC) / Emby | Enabled (series and episode metadata and images) |
-| Radarr → Settings → Metadata → Kodi (XBMC) / Emby | Enable it (movie metadata and images). Off by default |
-| Nova → settings for scraping / NFO | Prefer local NFO data; **turn off NFO export**, or limit it to the TV's own storage, so Nova never overwrites the apps' files |
-| Jellyfin → each library → "Save artwork and metadata into media folders" (`SaveLocalMetadata`) | Keep **off**, so a third writer never competes |
+| Where | Setting | What It Does |
+| :--- | :--- | :--- |
+| Sonarr → Settings → Metadata → **Kodi (XBMC) / Emby** | **Enabled** (`seriesMetadataUrl` & `seriesMetadataEpisodeGuide` **off**; enforced by `homelab-media-profiles`) | Writes pure offline XML `tvshow.nfo` and episode `<filename>.nfo`, plus local `poster.jpg`, `fanart.jpg`, `season##-poster.jpg`, and `<filename>-thumb.jpg`—with no trailing TVDB URLs or `<episodeguide>` tags that would force Kodi to scrape online or break strict XML parsers. Also keeps `createEmptySeriesFolders` on and `deleteEmptyFolders` off so new shows immediately receive `tvshow.nfo` and series artwork. |
+| Radarr → Settings → Metadata → **Kodi (XBMC) / Emby** | **Enabled** (`movieMetadataURL` & `useMovieNfo` **off**; enforced by `homelab-media-profiles`) | Writes pure offline XML `<filename>.nfo`, collection names, `poster.jpg`, and `fanart.jpg`—with no trailing TMDb/IMDb URLs after `</movie>` (which Kodi treats as a Combination NFO requiring an internet scrape and Android's `XmlPullParser` in Nova rejects as trailing text). |
+| Nova Video Player → Preferences | **Use local NFO files ON**; **NFO export OFF** | Nova reads `.nfo` + `poster.jpg` / `fanart.jpg` / `-thumb.jpg` created by Radarr/Sonarr offline and never overwrites them or queries external scrapers. |
+| Kodi → Media Source Content | Information Provider: **Local information only** | Kodi imports Radarr/Sonarr `.nfo` and local artwork straight from the share with zero internet connection required. |
+| Jellyfin → each library → "Save artwork and metadata into media folders" (`SaveLocalMetadata`) | Keep **off** | Prevents a competing metadata writer inside `/data/media/`. |
 
-The apps' NFO files carry the TMDb and TVDb IDs the stack uses and are rewritten on every upgrade, so titles and posters in Nova stay right even for Hindi and other non-English titles whose file names are hard to match. Radarr's "Movie metadata" writes `<file name>.nfo` unless **Use Movie Nfo** is ticked (`movie.nfo`); check which one your Nova build picks up.
+The profile pack (`homelab-media-profiles`) keeps Radarr and Sonarr's `Kodi (XBMC) / Emby` metadata enabled on every check and apply run, so posters, episode thumbs, and TMDb/TVDb IDs stay populated even for Hindi and non-English titles.
 
 ## 3. Audio language and subtitles
 
@@ -65,5 +66,6 @@ The Control Hub shows what each TV is playing (**Overview → Live Activity**), 
 ## Related
 
 * [Release profiles and dual audio](MEDIA_RELEASE_PROFILES.md)
+* [Media library linking, hygiene & optimization](MEDIA_LIBRARY_INTEGRITY.md)
 * [Low-power direct play](HASWELL_DIRECT_PLAY_GUIDE.md)
 * [mediaserver module README](../apps/mediaserver/README.md)

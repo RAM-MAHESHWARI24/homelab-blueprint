@@ -65,8 +65,8 @@ const RULE_FIELDS = {
 const RULE_ORDER = [
   "backup_failed", "drive_unreachable", "restore_test_failed", "backup_stale", "disk_critical", "disk_warning",
   "container_down", "cpu_temp", "tv_update_failed", "signin_failures", "app_updates",
-  "disk_forecast", "download_doctor_paused", "download_needs_attention", "profile_drift", "indexer_degraded",
-  "library_language_mismatch", "library_tv_incompatible",
+  "disk_forecast", "unlinked_media", "download_doctor_paused", "download_needs_attention", "profile_drift",
+  "indexer_degraded", "library_language_mismatch", "library_tv_incompatible",
 ];
 
 const SEVERITY_TEXT = { critical: "Critical", warning: "Warning", info: "Info" };
