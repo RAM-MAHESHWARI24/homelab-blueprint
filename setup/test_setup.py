@@ -251,6 +251,41 @@ def test_sudoers_template_sudo_rs():
     print("  [OK] wildcards only as a whole trailing argument")
 
 
+def test_laptop_upower_policy():
+    """step_power_policy installs 99-homelab-poweroff.conf only when a battery is detected."""
+    import tempfile
+    from setup.installer.deployer import Deployment
+
+    print("Testing laptop UPower battery policy (battery present, absent, dry-run)...")
+    repo_root = Path(__file__).resolve().parent.parent
+    dropin = repo_root / "system" / "power" / "99-homelab-poweroff.conf"
+    assert dropin.is_file(), "system/power/99-homelab-poweroff.conf is missing"
+    assert "CriticalPowerAction=PowerOff" in dropin.read_text(encoding="utf-8")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        no_batt = tmp_path / "ps_empty"
+        (no_batt / "AC").mkdir(parents=True)
+        (no_batt / "AC" / "type").write_text("Mains\n", encoding="utf-8")
+
+        with_batt = tmp_path / "ps_laptop"
+        (with_batt / "BAT0").mkdir(parents=True)
+        (with_batt / "BAT0" / "type").write_text("Battery\n", encoding="utf-8")
+
+        fake_upower = tmp_path / "UPower.conf.d"
+        fake_upower.mkdir()
+
+        dep = Deployment(str(repo_root), {"dry_run": True})
+        assert not dep._has_system_battery(no_batt)
+        assert dep._has_system_battery(with_batt)
+        assert dep.step_power_policy(power_supply_dir=no_batt, upower_conf_d=fake_upower) is False
+        assert not (fake_upower / "99-homelab-poweroff.conf").exists()
+        assert dep.step_power_policy(power_supply_dir=with_batt, upower_conf_d=fake_upower) is True
+        assert not (fake_upower / "99-homelab-poweroff.conf").exists(), "dry-run must not write to UPower.conf.d"
+        assert any("CriticalPowerAction=PowerOff" in line for line in dep.logs)
+    print("  [OK] UPower drop-in gated by battery detection and respects dry-run")
+
+
 def run_tests():
     SetupApiHandler.token = TEST_TOKEN
     server = ThreadingHTTPServer(("127.0.0.1", PORT), SetupApiHandler)
@@ -381,6 +416,7 @@ def run_tests():
         test_tv_config_render()
         test_no_stdlib_shadowing()
         test_sudoers_template_sudo_rs()
+        test_laptop_upower_policy()
 
         print("ALL TESTS PASSED WITH 100% SUCCESS!")
     finally:
