@@ -95,6 +95,8 @@ system/
 ├── networking/
 │   ├── 99-tailscale.conf                 # Sysctl kernel tuning (UDP buffers, IP forwarding)
 │   └── homelab-shares.conf.example       # Samba share definitions (Media + Photos), included from smb.conf
+├── power/
+│   └── 99-homelab-poweroff.conf          # UPower drop-in for laptop hosts (CriticalPowerAction=PowerOff)
 ```
 
 ---
@@ -179,6 +181,9 @@ to `smb.conf`:
 2. `[Photos]`: read/write access to the photo library (`MEMORIES_DIR`) with macOS `vfs_fruit` extras.
 
 * **Detailed Runbook:** [Networking: Tailscale & Samba](../docs/NETWORKING_TAILSCALE_SAMBA.md)
+
+### Laptop Battery Power Policy (`system/power/99-homelab-poweroff.conf`)
+Installed automatically to `/etc/UPower/UPower.conf.d/99-homelab-poweroff.conf` on hosts that expose a `Battery` under `/sys/class/power_supply/`. Sets `CriticalPowerAction=PowerOff` so a drained battery shuts the server down cleanly instead of failing `HybridSleep` (when swap < RAM) and falling back to an unrecoverable deep suspend. See [Power Management & RTC Wake Guide](../docs/POWER_MANAGEMENT_RTCWAKE.md#6-laptop-host-battery-policy-upower).
 
 ---
 

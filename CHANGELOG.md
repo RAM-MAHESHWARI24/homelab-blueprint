@@ -4,6 +4,16 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [2.4.2] - 2027-01-02
+
+### Fixed
+- **Laptop hosts: clean shutdown on critical battery instead of `HybridSleep` → stuck `suspend`.** Added [system/power/99-homelab-poweroff.conf](system/power/99-homelab-poweroff.conf) (`CriticalPowerAction=PowerOff`) and `Deployment.step_power_policy()` in [setup/installer/deployer.py](setup/installer/deployer.py), which automatically installs the drop-in to `/etc/UPower/UPower.conf.d/` (`0644`), records it in the install manifest, and runs `systemctl try-restart upower.service` on hosts that expose a `Battery` under `/sys/class/power_supply/` (no-op on desktops/VMs without a battery, safe in `dry_run`).
+  - **What happened:** During a mains power outage on a laptop server (Dell Inspiron 3542, ~15% battery health), Ethernet lost carrier (`r8152: carrier off`) and dropped its DHCPv6 lease. ~40 minutes later, when the battery reached `2%`, Ubuntu's default `UPower` policy (`CriticalPowerAction=HybridSleep`) triggered `hybrid-sleep`. Because swap (`4.0 GiB`) was smaller than RAM (`7.2 GiB`), hibernation failed (`PM: Image saving failed: -28` / `No space left on device`) and `systemd-sleep` fell back to deep `suspend`, leaving the server unresponsive until a manual reboot.
+  - **How this avoids it:** Setting `CriticalPowerAction=PowerOff` ensures the host shuts down cleanly when the battery is critically low instead of entering a broken `HybridSleep` → `suspend` fallback, so the next boot starts fresh with clean filesystems and DHCP.
+
+### Documentation
+- Added **Laptop Host Battery Policy (UPower)** to [Power Management & RTC Wake Guide](docs/POWER_MANAGEMENT_RTCWAKE.md) and indexed `system/power/99-homelab-poweroff.conf` in [system/README.md](system/README.md), including manual install commands, `HandleLidSwitch=ignore`, and BIOS AC Recovery notes.
+
 ## [2.4.1] - 2026-12-25
 
 Documentation release: only the reported version number changes in the code.

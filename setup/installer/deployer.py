@@ -56,7 +56,7 @@ from .host import (
 from .manifest import InstallManifest
 from .release_prefs import normalize_release_prefs
 
-BLUEPRINT_VERSION = "2.4.1"
+BLUEPRINT_VERSION = "2.4.2"
 
 # Accepted module ids and legacy aliases coming from older configs / the UI.
 MODULE_ALIASES = {
@@ -998,6 +998,60 @@ class Deployment:
         else:
             self.log(f"Service user '{SERVICE_USER}' ready (member of docker).")
 
+    @staticmethod
+    def _has_system_battery(power_supply_dir: Path = Path("/sys/class/power_supply")) -> bool:
+        """Return True when the host exposes a Battery device under /sys/class/power_supply."""
+        if not power_supply_dir.is_dir():
+            return False
+        try:
+            for entry in sorted(power_supply_dir.iterdir()):
+                type_file = entry / "type"
+                if type_file.is_file():
+                    try:
+                        if type_file.read_text(encoding="utf-8").strip().lower() == "battery":
+                            return True
+                    except OSError:
+                        continue
+        except OSError:
+            return False
+        return False
+
+    def step_power_policy(
+        self,
+        power_supply_dir: Path = Path("/sys/class/power_supply"),
+        upower_conf_d: Path = Path("/etc/UPower/UPower.conf.d"),
+    ) -> bool:
+        """On battery-powered hosts (laptops), set UPower CriticalPowerAction=PowerOff.
+
+        Ubuntu defaults to HybridSleep on critical battery, which fails when swap < RAM
+        and falls back to an unrecoverable deep suspend during prolonged power outages.
+        """
+        src = self.root / "system" / "power" / "99-homelab-poweroff.conf"
+        dst = upower_conf_d / "99-homelab-poweroff.conf"
+        if not self._has_system_battery(power_supply_dir):
+            return False
+        if self.dry_run:
+            self.log(f"Battery detected: would install {dst} (CriticalPowerAction=PowerOff) and restart upower.")
+            return True
+        if not self.linux:
+            return False
+        if not src.exists():
+            self.warn("system/power/99-homelab-poweroff.conf missing; skipped UPower battery policy.")
+            return False
+        if not upower_conf_d.is_dir():
+            self.log(f"{upower_conf_d} not present; skipped UPower battery policy.")
+            return False
+        try:
+            install_file(src, dst, self.manifest, mode=0o644)
+        except OSError as e:
+            self.warn(f"could not install UPower battery policy {dst}: {e}")
+            return False
+        res = run_command(["systemctl", "try-restart", "upower.service"], timeout=30)
+        if not res.ok:
+            self.warn(f"upower.service try-restart returned non-zero: {res['stderr'][-200:]}")
+        self.log(f"Installed laptop UPower policy {dst} (CriticalPowerAction=PowerOff).")
+        return True
+
     def run(self) -> Dict[str, Any]:
         if self.dry_run:
             self.log("=== DRY-RUN: nothing on the host will be modified ===")
@@ -1007,6 +1061,7 @@ class Deployment:
         self.step_release_preferences()
         self.step_environment()
         self.step_service_user()
+        self.step_power_policy()
 
         handlers = {
             "media": self.module_media,
