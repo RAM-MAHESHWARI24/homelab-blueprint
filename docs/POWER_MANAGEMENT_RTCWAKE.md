@@ -43,3 +43,26 @@ In test environments, all default file paths can be redirected to isolated sandb
 * `SERVER_SUSPEND_OVERRIDE`: Temporary override config (default: `/run/server-suspend.override`)
 * `SERVER_SUSPEND_CONF`: Permanent schedule config (default: `/etc/server-suspend.conf`)
 
+## 6. Laptop Host Battery Policy (UPower)
+When running the homelab on a laptop, Ubuntu's default `/etc/UPower/UPower.conf` sets `CriticalPowerAction=HybridSleep`. During a prolonged power outage, once the battery hits `PercentageAction` (default `2%`):
+1. `systemd-logind` attempts `hybrid-sleep` (write RAM image to swap, then suspend).
+2. On hosts where swap is smaller than RAM, the kernel fails with `PM: Image saving failed: -28` (`No space left on device`).
+3. `systemd-sleep` falls back to deep `suspend`, leaving the server unresponsive even if power returns until it is manually woken or hard-rebooted.
+
+To avoid this, the blueprint includes [99-homelab-poweroff.conf](../system/power/99-homelab-poweroff.conf):
+```ini
+[UPower]
+CriticalPowerAction=PowerOff
+```
+
+### Automatic & Manual Application
+* **Installer (`setup/installer/deployer.py`):** Detects any `Battery` device under `/sys/class/power_supply/` and installs `99-homelab-poweroff.conf` to `/etc/UPower/UPower.conf.d/` (`0644`), then runs `systemctl try-restart upower.service`. Desktop/VM hosts without a battery are left untouched.
+* **Manual install on an existing laptop server:**
+  ```bash
+  sudo cp system/power/99-homelab-poweroff.conf /etc/UPower/UPower.conf.d/
+  sudo chmod 0644 /etc/UPower/UPower.conf.d/99-homelab-poweroff.conf
+  sudo systemctl try-restart upower.service
+  ```
+* **Lid-close note:** If the laptop runs with its lid closed, also set `HandleLidSwitch=ignore` in `/etc/systemd/logind.conf` (or a drop-in under `/etc/systemd/logind.conf.d/`).
+* **Auto power-on note:** After a clean `PowerOff`, most consumer laptops require pressing the power button once wall power returns (unless the BIOS exposes an **AC Recovery / Power on AC** option). With a clean shutdown, the next boot starts fresh and acquires DHCP cleanly.
+
